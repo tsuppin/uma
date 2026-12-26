@@ -798,6 +798,11 @@ def preprocess_for_prediction(entry_df: pd.DataFrame, history_df: pd.DataFrame) 
     df['is_left_handed'] = df['venue'].isin(["東京", "中京", "新潟", "川崎", "船橋", "浦和", "盛岡"]).astype(float)
     df['cushion_value'] = df['cushion_value'].fillna(9.5)
     df['moisture'] = df['moisture'].fillna(10.0)
+
+    # 東京モデル専用の特徴量（train_tokyo.py と同じ式）
+    df['dist_category'] = (df['距離'] >= 2000).astype(int)
+    df['last3f_x_dist'] = df['prev_last3f'] * (1 + df['dist_category'] * 0.3)
+    df['middle_frame_flag'] = df['枠番'].between(4, 6).astype(int)
     return df
 
 

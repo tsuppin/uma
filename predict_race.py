@@ -64,7 +64,7 @@ def predict(df: pd.DataFrame, venue: str):
     booster = lgb.Booster(model_file=model_path)
 
     # 騎手成績の集計に使う成績CSV（学習時と同じファイル）
-    csv_files = sorted(glob.glob(os.path.join(base_dir, 'keiba_data', f"{roman_venue}_20*_full.csv")))
+    csv_files = sorted(glob.glob(os.path.join(base_dir, 'keiba_data', f"{roman_venue}_*20*_full.csv")))
     if not csv_files:
         print(f"❌ エラー: 成績CSVが見つかりません: keiba_data/{roman_venue}_20XX_full.csv")
         return

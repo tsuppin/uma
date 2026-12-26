@@ -5,12 +5,11 @@
 #
 # ■ データの指定方法（2通り）
 #   方法A: テキストディレクトリを指定（推奨）
-#     DATA_SOURCE = 'text'
 #     TEXT_DIR    = 'data/tokyo/'  ← .txt ファイルを格納するディレクトリ
 #
 #   方法B: CSVファイルを指定（後方互換）
-#     DATA_SOURCE = 'csv'
-#     （tokyo_2022_full.csv ～ tokyo_2025_full.csv を ml/ に配置）
+#     TEXT_DIR がなければ自動でこちらになる
+#     実行例: cd keiba_data && python ../ml/train_tokyo.py
 #
 # ■ 東京競馬場の特性
 #   - 直線 525.9m（JRA内2位）→ 上がり3F が勝敗に直結
@@ -40,8 +39,9 @@ from train_utils import (
 VENUE_NAME  = 'tokyo'
 
 # ---------- データソースを選択 ----------
-DATA_SOURCE = 'text'        # 'text' または 'csv'
 TEXT_DIR    = 'data/tokyo'  # テキストファイルのディレクトリ
+# テキストがなければ CSV を使う（CSVのある keiba_data/ で実行する）
+DATA_SOURCE = 'text' if os.path.isdir(TEXT_DIR) else 'csv'
 VENUE_FILTER = '東京'        # テキストから東京のデータだけ抽出
 
 CSV_FILES = [
@@ -122,10 +122,11 @@ TOKYO_PARAMS = {
     'objective':         'binary',
     'metric':            'binary_logloss',
     'boosting_type':     'gbdt',
-    'learning_rate':     0.03,    # データ量が多いので低めのLRで細かく
-    'num_leaves':        63,      # 末脚×距離の複雑な交互作用を捉える
+    'learning_rate':     0.03,
+    # 2022-24年で学習→2025年で検証した結果、63葉/500回は過学習で精度が落ちたため小さくする
+    'num_leaves':        15,
     'max_depth':         8,
-    'min_child_samples': 20,
+    'min_child_samples': 100,
     'feature_fraction':  0.8,
     'bagging_fraction':  0.8,
     'bagging_freq':      5,
@@ -141,7 +142,7 @@ model = train_and_save_model(
     features=TOKYO_FEATURES,
     venue_name=VENUE_NAME,
     model_params=TOKYO_PARAMS,
-    num_boost_round=500,
+    num_boost_round=200,
 )
 
 print(f"\n[DONE] 東京競馬場モデルの学習・保存が完了しました。")

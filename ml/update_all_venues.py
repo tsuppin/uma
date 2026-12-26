@@ -42,8 +42,8 @@ VENUE_CONFIGS = [
     {
         "name": "hakodate",
         "display": "函館",
-        "files": ["hakodate_2022_full.csv", "hakodate_2023_full.csv",
-                  "hakodate_2024_full.csv", "hakodate_2025_full.csv"],
+        "files": ["hakodate_REAL_2022_full.csv", "hakodate_REAL_2023_full.csv",
+                  "hakodate_REAL_2024_full.csv", "hakodate_REAL_2025_full.csv"],
         "params": {
             # 函館: 夏ローカル・洋芝 → 特徴は少なめだが洋芝特性を捉える
             "num_leaves": 31,

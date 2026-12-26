@@ -13,10 +13,10 @@ from train_utils import preprocess_common, ALL_FEATURES, train_and_save_model
 VENUE_NAME = 'hakodate'
 
 file_list = [
-    "hakodate_2022_full.csv",
-    "hakodate_2023_full.csv",
-    "hakodate_2024_full.csv",
-    "hakodate_2025_full.csv",
+    "hakodate_REAL_2022_full.csv",
+    "hakodate_REAL_2023_full.csv",
+    "hakodate_REAL_2024_full.csv",
+    "hakodate_REAL_2025_full.csv",
 ]
 
 df_list = []
@@ -63,8 +63,10 @@ else:
     mc_str = "(" + ",".join(map(str, monotone_constraints)) + ")"
 
     model_params = {
-        "num_leaves": 31, 
-        "learning_rate": 0.05,
+        # 2022-24年で学習→2025年で検証した結果、31葉/300回は過学習で精度が落ちたため小さくする
+        "num_leaves": 7,
+        "learning_rate": 0.03,
+        "min_child_samples": 100,
         "monotone_constraints": mc_str
     }
 
@@ -73,5 +75,5 @@ else:
         features=available_features,
         venue_name=VENUE_NAME,
         model_params=model_params,
-        num_boost_round=300
+        num_boost_round=150
     )
