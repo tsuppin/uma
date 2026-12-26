@@ -12,6 +12,7 @@ import {
 } from "../lib/storage";
 import { calculateTsuchiyaScore, generateFormation, generateLearningPatch, generateAILearningPatch, sortPredictions } from "../lib/engine";
 import { canRefresh, describeCard, getCard, mergeCard, newRaceFromCard } from "../lib/cardClient";
+import type { RaceCard as FetchedCard } from "../lib/cardTypes";
 import AutoPredictPanel from "./AutoPredictPanel";
 import RaceForm from "./RaceForm";
 import RaceCard from "./RaceCard";
@@ -144,22 +145,24 @@ export default function KeibaApp() {
     }
   };
 
-  // レースを選ぶだけで、取り込み → 登録 → 予想まで行う
-  const handleAutoPredict = async (date: string, venue: string, raceNumber: number, condition: Race["condition"]) => {
-    const existing = state.races.find(r => r.date === date && r.venue === venue && r.raceNumber === raceNumber);
-    if (existing?.result) {
-      setSelectedRaceId(existing.id);
-      setView("prediction");
-      return;
-    }
+  // 取り込み → 登録（登録済みなら更新） → 予想 までまとめて行う
+  const handleAutoPredict = async (load: () => Promise<FetchedCard>, condition?: Race["condition"]) => {
     setIsProcessing(true);
     setNotice(null);
     try {
-      const card = await getCard(date, venue, raceNumber);
-      const race = existing ? { ...mergeCard(existing, card), condition: card.condition ?? condition } : newRaceFromCard(card, condition);
-      setState(predictAndSave(state, race));
-      setNotice(describeCard(card));
-      setSelectedRaceId(race.id);
+      const card = await load();
+      const existing = state.races.find(r => r.date === card.date && r.venue === card.venue && r.raceNumber === card.raceNumber);
+      if (existing?.result) {
+        setNotice("このレースは結果まで登録済みのため、出馬表は更新していません。");
+        setSelectedRaceId(existing.id);
+      } else {
+        const race = existing
+          ? { ...mergeCard(existing, card), condition: card.condition ?? condition ?? existing.condition }
+          : newRaceFromCard(card, condition ?? "良");
+        setState(predictAndSave(state, race));
+        setNotice(describeCard(card));
+        setSelectedRaceId(race.id);
+      }
       setView("prediction");
     } catch (error) {
       console.error("Auto prediction error:", error);

@@ -1423,226 +1423,169 @@ export function parseJRAOfficialText(rawText: string): {
   horses: Horse[]; venue: string; raceNumber: number;
   date: string; distance: number; surface: Race["surface"];
   condition: Race["condition"]; headCount: number; raceName: string;
+  startTime?: string; scratched: string[]; weightReady: boolean;
 } {
-  const lines = rawText.split('\n').map(l => l.trim()).filter(l => l !== '');
-  
-  let date = "";
-  let venue = "";
-  let raceNumber = 0;
-  let distance = 0;
-  let surface: Race["surface"] = "ダート";
-  let condition: Race["condition"] = "良";
-  let raceName = "";
-  
-  for (let i = 0; i < Math.min(lines.length, 50); i++) {
-      const line = lines[i];
-      const dateMatch = line.match(/^(\d{4}年\d{1,2}月\d{1,2}日)（[^）]+）\s*\d+回([^0-9]+)\d+日\s*(\d+)レース/);
-      if (dateMatch) {
-           date = dateMatch[1].replace(/年|月/g, '-').replace('日', '');
-           venue = dateMatch[2].trim();
-           raceNumber = parseInt(dateMatch[3]);
-      }
-      
-      const distMatch = line.match(/コース：([\d,]+)メートル（(ダート|芝|障害)・/);
-      if (distMatch) {
-          distance = parseInt(distMatch[1].replace(',', ''));
-          surface = distMatch[2] === "ダート" ? "ダート" : (distMatch[2] === "芝" ? "芝" : "障害");
-      }
+  const lines = rawText.normalize("NFC").split("\n").map(l => l.replace(/[\u00a0\u3000]/g, " ").trim()).filter(l => l !== "");
+  const isBlockStart = (l: string) => /^枠\s*[1-8]\s*[白黒赤青黄緑橙桃]/.test(l);
+  const firstBlock = lines.findIndex(isBlockStart);
+  const header = firstBlock < 0 ? lines : lines.slice(0, firstBlock);
+  const toIso = (m: RegExpMatchArray) => `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
 
-      if (line.match(/^20\d{2}年\d{1,2}月\d{1,2}日/) && !dateMatch) {
-          const m = line.match(/(\d+)回([^0-9]+)\d+日\s+発走時刻：/);
-          if (m) {
-              venue = m[2].trim();
-          }
+  // ---- レース情報 ----
+  let date = "", venue = "", raceNumber = 0, distance = 0, raceName = "", startTime = "";
+  let surface: Race["surface"] = "ダート";
+  header.forEach((line, i) => {
+    const d = line.match(/(\d{4})年(\d{1,2})月(\d{1,2})日.*?\d+回\s*([^\d\s]+)\s*\d+日(?:\s*(\d{1,2})レース)?/);
+    if (d) {
+      date = toIso(d);
+      venue = d[4];
+      if (d[5]) raceNumber = parseInt(d[5]);
+    }
+    const t = line.match(/発走時刻[：:]\s*(\d{1,2})時(\d{2})分/);
+    if (t) startTime = `${t[1].padStart(2, "0")}:${t[2]}`;
+    const c = line.match(/コース[：:]\s*([\d,]+)\s*メートル\s*[（(]([^）)]*)/);
+    if (c && !distance) {
+      distance = parseInt(c[1].replace(/,/g, ""));
+      surface = c[2].includes("障害") ? "障害" : c[2].startsWith("芝") ? "芝" : "ダート";
+      // 直前の「Nレース」とコース行の間にレース名がある
+      for (let j = i - 1; j >= Math.max(0, i - 8); j--) {
+        const n = header[j].match(/^(\d{1,2})レース$/);
+        if (!n) continue;
+        raceNumber = parseInt(n[1]);
+        raceName = header.slice(j + 1, i).find(x => !/^(ウインファイヴ|第\d+回$)/.test(x)) || "";
+        break;
       }
-      if (line.includes("歳未勝利") || line.includes("歳以上") || line.includes("新馬")) {
-          if (!raceName) raceName = line;
-      }
-  }
-  
+    }
+  });
+  if (!raceName) raceName = header.find(l => /歳未勝利|歳以上|新馬/.test(l)) || "";
+
+  // ---- 過去走（1走分の行を、並び順に頼らず内容で読み分ける） ----
+  const DATE = /^(\d{4})年(\d{1,2})月(\d{1,2})日(?:\s+(.+))?$/;
+  const parsePast = (b: string[]): PastRace | null => {
+    const d = b[0].match(DATE)!;
+    const prVenue = d[4] || b[1] || "";
+    const body = b.slice(d[4] ? 1 : 2);
+    const at = body.findIndex(l => /^\d+\s*着/.test(l));
+    if (at < 0) return null; // 中止・除外・取消
+    const find = (re: RegExp) => { for (const l of body.slice(at)) { const m = l.match(re); if (m) return m; } return null; };
+    const names = body.slice(0, at);
+    const dist = find(/^(\d{3,4})\s*(ダ|芝|障)/);
+    // 「騎手 55.0kg」が1行のときと、2行に分かれるときがある
+    const kinryoAt = body.findIndex((l, j) => j > at && /^(.*\s)?\d{2}(\.\d)?\s*kg$/.test(l));
+    const riderText = kinryoAt < 0 ? "" : /^\d/.test(body[kinryoAt]) ? `${body[kinryoAt - 1]} ${body[kinryoAt]}` : body[kinryoAt];
+    const rider = riderText.match(/^(.+?)\s+(\d{2}(?:\.\d)?)\s*kg$/);
+    const cond = find(/^(良|稍重|重|不良|稍|不)$/)?.[1];
+    // 通過順は馬体重と上がり3Fの間。馬体重の前にある数字（プレレーティング）と混同しない
+    const weightAt = body.findIndex((l, j) => j > at && /^\d{3}\s*kg$/.test(l));
+    const f3At = body.findIndex(l => /^3F/.test(l));
+    const positions = body.slice(weightAt < 0 ? at + 1 : weightAt + 1, f3At < 0 ? undefined : f3At)
+      .filter(l => /^\d{1,2}(?:[\s-]+\d{1,2})*$/.test(l)).flatMap(l => l.split(/[\s-]+/)).filter(n => +n >= 1 && +n <= 18).join("-");
+    const fin = find(/^(\D.*?)\s*\(([-+]?\d+\.\d)\)$/);
+    return {
+      date: toIso(d), venue: prVenue,
+      raceName: names[0] || "",
+      raceClass: names[1] || names[0] || "",
+      distance: dist ? parseInt(dist[1]) : 0,
+      surface: dist?.[2] === "芝" ? "芝" : dist?.[2] === "障" ? "障害" : "ダート",
+      condition: cond === "稍" ? "稍重" : cond === "不" ? "不良" : (cond as PastRace["condition"]) || "良",
+      result: parseInt(body[at]),
+      headCount: parseInt(find(/(\d+)\s*頭/)?.[1] || "0"),
+      popularity: parseInt(find(/(\d+)\s*番人気/)?.[1] || "0"),
+      jockey: rider ? rider[1].replace(/^[▲△☆◇★]/, "") : "",
+      jockeyWeight: rider ? parseFloat(rider[2]) : 55,
+      time: find(/^((?:\d+:)?\d{2}\.\d)$/)?.[1] || "",
+      weight: parseInt(find(/^(\d{3})\s*kg$/)?.[1] || "0"),
+      passingPositions: positions,
+      last3fTime: find(/^3F\s*([\d.]+)/)?.[1] || "",
+      winnerName: fin?.[1] || "",
+      timeDiff: fin ? parseFloat(fin[2]) : 0,
+      odds: 0,
+      prize: 0,
+    };
+  };
+
+  // ---- 出走馬 ----
   const horses: Horse[] = [];
-  const blockStarts: number[] = [];
-  
-  for (let i = 0; i < lines.length; i++) {
-      if (lines[i].match(/^枠[1-8][白黒赤青黄緑橙桃]\s*(\d+)/)) {
-          blockStarts.push(i);
-      }
-  }
-  
-  for (let i = 0; i < blockStarts.length; i++) {
-      const start = blockStarts[i];
-      const end = i < blockStarts.length - 1 ? blockStarts[i+1] : lines.length;
-      const horseBlock = lines.slice(start, end);
-      
-      const line1Match = horseBlock[0].match(/^枠([1-8])[白黒赤青黄緑橙桃]\s*(\d+)/);
-      let frame = line1Match ? parseInt(line1Match[1]) : 0;
-      let number = line1Match ? parseInt(line1Match[2]) : 0;
-      
-      let offset = 1;
-      if (horseBlock[offset] === 'ブリンカー着用') offset++;
-      let name = horseBlock[offset]; offset++;
-      let odds = parseFloat(horseBlock[offset]); offset++;
-      let pop = 0;
-      if (horseBlock[offset].match(/\((\d+)番人気\)/)) {
-          pop = parseInt(horseBlock[offset].match(/\((\d+)番人気\)/)![1]);
-          offset++;
-      }
-      
-      let horseWeight = 0;
-      let horseWeightChange = 0;
-      if (horseBlock[offset].match(/^(\d{3})kg\(([-+]?\d+|初出走)\)/)) {
-          const hwMatch = horseBlock[offset].match(/^(\d{3})kg\(([-+]?\d+|初出走)\)/)!;
-          horseWeight = parseInt(hwMatch[1]);
-          if (hwMatch[2] !== '初出走') horseWeightChange = parseInt(hwMatch[2]);
-          offset++;
-      }
-      
-      let owner = horseBlock[offset]; offset++;
-      let breeder = horseBlock[offset]; offset++;
-      let trainer = horseBlock[offset].replace(/\([^\)]+\)/, '').trim(); offset++;
-      
-      let sire = horseBlock[offset].replace('父：', ''); offset++;
-      let dam = horseBlock[offset].replace('母：', ''); offset++;
-      let bms = horseBlock[offset].replace('(母の父：', '').replace(')', ''); offset++;
-      
-      if (horseBlock[offset] === '勝負服の画像') offset++;
-      
-      let sex: Horse["gender"] = "牡", age = 0, coat = "";
-      const sexAgeMatch = horseBlock[offset].match(/^([牡牝セセン])(\d+)\/(.+)$/);
-      if (sexAgeMatch) {
-           sex = (sexAgeMatch[1] === "セ" || sexAgeMatch[1] === "セン") ? "セン" : sexAgeMatch[1] as Horse["gender"];
-           age = parseInt(sexAgeMatch[2]);
-           coat = sexAgeMatch[3];
-           offset++;
-      }
-      
-      let weight = parseFloat(horseBlock[offset].replace('kg', '')); offset++;
-      let jockey = horseBlock[offset]; offset++;
-      
-      const pastRaces: PastRace[] = [];
-      
-      for (let j = offset; j < horseBlock.length; j++) {
-          const dateVenueMatch = horseBlock[j].match(/^(\d{4}年\d{1,2}月\d{1,2}日)\s+(.+)$/);
-          if (dateVenueMatch) {
-              let prDate = dateVenueMatch[1].replace(/年|月/g, '-').replace('日', '');
-              let prVenue = dateVenueMatch[2]; 
-              
-              if (j + 1 >= horseBlock.length) break;
-              j++;
-              let prRaceName = horseBlock[j]; 
-              
-              if (j + 1 >= horseBlock.length) break;
-              j++;
-              let result = 0, headCount = 0;
-              let resMatch = horseBlock[j].match(/(\d+)着\s*(\d+)頭/);
-              if (!resMatch) resMatch = horseBlock[j].match(/(除外|中止|取消)\s*(\d+)頭/);
-              if (resMatch) {
-                  result = parseInt(resMatch[1]) || 0;
-                  headCount = parseInt(resMatch[2]);
-              } 
-              
-              let prPop = 0;
-              if (j + 1 < horseBlock.length && horseBlock[j + 1].match(/(\d+)番人気/)) {
-                  j++;
-                  prPop = parseInt(horseBlock[j].match(/(\d+)番人気/)![1]);
-              } 
-              
-              let prJockey = "", prJWeight = 55;
-              if (j + 1 < horseBlock.length && horseBlock[j + 1].match(/^(.+?)\s+([\d.]+)kg/)) {
-                  j++;
-                  let jwMatch = horseBlock[j].match(/^(.+?)\s+([\d.]+)kg/);
-                  prJockey = jwMatch![1];
-                  prJWeight = parseFloat(jwMatch![2]);
-              } 
-              
-              let prDist = 0, prSurf: Race["surface"] = "ダート";
-              if (j + 1 < horseBlock.length && horseBlock[j + 1].match(/(\d+)(ダ|芝|障)/)) {
-                  j++;
-                  let dsMatch = horseBlock[j].match(/(\d+)(ダ|芝|障)/);
-                  prDist = parseInt(dsMatch![1]);
-                  prSurf = dsMatch![2] === "ダ" ? "ダート" : (dsMatch![2] === "芝" ? "芝" : "障害");
-              } 
-              
-              let prTime = "";
-              if (j + 1 < horseBlock.length && horseBlock[j + 1].match(/^(\d+:)?\d+\.\d+$/)) {
-                  j++;
-                  prTime = horseBlock[j]; 
-              } 
-              
-              let prCond: PastRace["condition"] = "良";
-              if (j + 1 < horseBlock.length && horseBlock[j + 1].match(/^(良|稍重|重|不良|稍|不)$/)) {
-                  j++;
-                  let c = horseBlock[j];
-                  if (c === "稍") prCond = "稍重";
-                  else if (c === "不") prCond = "不良";
-                  else prCond = c as PastRace["condition"];
-              } 
-              
-              let prHWeight = 0;
-              if (j + 1 < horseBlock.length && horseBlock[j + 1].match(/(\d{3})kg/)) {
-                  j++;
-                  prHWeight = parseInt(horseBlock[j].match(/(\d{3})kg/)![1]);
-              } 
-              
-              let prPassing = "";
-              if (j + 1 < horseBlock.length && horseBlock[j + 1].match(/^[\d\s\t-]+$/)) {
-                  j++;
-                  prPassing = horseBlock[j].replace(/\s+/g, '-');
-              } 
-              
-              let pr3f = "";
-              if (j + 1 < horseBlock.length && horseBlock[j + 1].startsWith("3F")) {
-                   j++;
-                   pr3f = horseBlock[j].replace("3F", "").trim(); 
-              } 
-              
-              let prWinner = "";
-              let timeDiff = 0;
-              if (j + 1 < horseBlock.length && !horseBlock[j + 1].match(/^(\d{4}年\d{1,2}月\d{1,2}日)/) && !horseBlock[j + 1].match(/^枠[1-8]/)) {
-                  j++;
-                  prWinner = horseBlock[j];
-                  if (prWinner.includes("(")) {
-                      const diffM = prWinner.match(/\(([-+]?[\d.]+)\)$/);
-                      if (diffM) timeDiff = parseFloat(diffM[1]);
-                      prWinner = prWinner.replace(/\([-+]?[\d.]+\)$/, '');
-                  }
-              }
-              
-              pastRaces.push({
-                   date: prDate,
-                   venue: prVenue,
-                   raceName: prRaceName,
-                   raceClass: prRaceName,
-                   distance: prDist,
-                   surface: prSurf,
-                   condition: prCond,
-                   result: result,
-                   headCount: headCount,
-                   popularity: prPop,
-                   jockey: prJockey,
-                   jockeyWeight: prJWeight,
-                   time: prTime,
-                   weight: prHWeight,
-                   passingPositions: prPassing,
-                   last3fTime: pr3f,
-                   winnerName: prWinner,
-                   timeDiff: timeDiff,
-                   odds: 0,
-                   prize: 0
-              });
-          }
-      }
-      
-      horses.push({
-          id: generateId(),
-          number, frame, name, weightChange: horseWeightChange,
-          owner, breeder, trainer, sire, dam, bms, bloodline: sire, gender: sex, age, coatColor: coat,
-          weight: horseWeight, jockeyWeight: weight, jockey, odds, popularity: pop, pastRaces,
-          style: estimateStyle(pastRaces)
+  const scratched: string[] = [];
+  let weightReady = true;
+  const starts = lines.flatMap((l, i) => (isBlockStart(l) ? [i] : []));
+  // 「非当選・非抽選馬情報」以降は出走馬ではない
+  const stop = lines.findIndex((l, i) => i > firstBlock && /^非(当選|抽選)/.test(l));
+  starts.filter(s => stop < 0 || s < stop).forEach((start, k, list) => {
+    const block = lines.slice(start, list[k + 1] ?? (stop < 0 ? lines.length : stop));
+    const pastAt = block.findIndex(l => DATE.test(l));
+    const own = pastAt < 0 ? block : block.slice(0, pastAt);
+    const frame = parseInt(own[0].match(/[1-8]/)![0]);
+    let number = parseInt(own[0].replace(/^枠\s*[1-8]\s*[白黒赤青黄緑橙桃]/, "").match(/\d+/)?.[0] || "0");
+    let i = 1;
+    let useBlinkers = own[0].includes("ブリンカー");
+    let isScratched = /取消|除外/.test(own[0]);
+    while (i < own.length && /^(\d{1,2}|ブリンカー.*|勝負服の画像|取消|出走取消|除外|競走除外)$/.test(own[i])) {
+      if (/^\d+$/.test(own[i])) number = parseInt(own[i]);
+      if (own[i].startsWith("ブリンカー")) useBlinkers = true;
+      if (/取消|除外/.test(own[i])) isScratched = true;
+      i++;
+    }
+    const name = own[i++] || "";
+    const rest = own.slice(i);
+    if (rest.some(l => /^(出走取消|競走除外|取消|除外)$/.test(l))) isScratched = true;
+    if (!name) return;
+    if (isScratched) { scratched.push(name); return; }
+
+    const find = (re: RegExp) => { for (const l of rest) { const m = l.match(re); if (m) return m; } return null; };
+    const oddsMatch = find(/^(\d+\.\d)(?:\s*\(\d+番人気\))?$/);
+    const weightMatch = find(/^(\d{3})kg(?:\s*\(([-+±]?\d+|初出走|計不)\))?$/);
+    if (!weightMatch) weightReady = false;
+    const sireAt = rest.findIndex(l => /^父[：:]/.test(l));
+    // 血統の直前3行が 馬主・生産者・調教師
+    const people = (sireAt < 0 ? [] : rest.slice(0, sireAt))
+      .filter(l => !/^(\d+\.\d|\(?\d+番人気\)?|\d{3}kg.*|[-－―]+)(\s*\(\d+番人気\))?$/.test(l)).slice(-3);
+    const trainerLine = people[people.length - 1] || "";
+    const sexAge = find(/^(牡|牝|セン|せん|セ|騸)\s*(\d+)(?:\/(.+))?$/);
+    const ageAt = sexAge ? rest.indexOf(sexAge[0]) : -1;
+    const kinryoAt = rest.findIndex((l, j) => j > ageAt && /^\d{2}(\.\d)?\s*kg$/.test(l));
+    const dam = find(/^母[：:]\s*([^(（]*)/);
+    const pastRaces: PastRace[] = [];
+    if (pastAt >= 0) {
+      const past = block.slice(pastAt);
+      const dates = past.flatMap((l, j) => (DATE.test(l) ? [j] : []));
+      dates.forEach((from, j) => {
+        const pr = parsePast(past.slice(from, dates[j + 1] ?? past.length));
+        if (pr) pastRaces.push(pr);
       });
-  }
-  
-  return { date, venue, raceNumber, distance, surface, condition, headCount: horses.length, raceName, horses };
+    }
+    const sire = sireAt < 0 ? "" : rest[sireAt].replace(/^父[：:]\s*/, "");
+    horses.push({
+      id: generateId(),
+      number, frame, name,
+      gender: sexAge?.[1] === "牡" || sexAge?.[1] === "牝" ? sexAge[1] : sexAge ? "セン" : "牡",
+      age: sexAge ? parseInt(sexAge[2]) : 0,
+      coatColor: sexAge?.[3] || "",
+      // 当日の馬体重が未発表なら前走の値
+      weight: weightMatch ? parseInt(weightMatch[1]) : pastRaces[0]?.weight || 480,
+      weightChange: parseInt((weightMatch?.[2] || "0").replace("±", "")) || 0,
+      jockey: (kinryoAt < 0 ? "" : rest[kinryoAt + 1] || "").replace(/^[▲△☆◇★]\s*/, ""),
+      jockeyWeight: kinryoAt < 0 ? 55 : parseFloat(rest[kinryoAt]),
+      trainer: trainerLine.replace(/\s*[（(][^）)]*[）)]$/, ""),
+      stableLocation: trainerLine.match(/[（(]([^）)]*)[）)]$/)?.[1],
+      owner: people.length === 3 ? people[0] : "",
+      breeder: people.length === 3 ? people[1] : "",
+      sire,
+      dam: dam ? dam[1].trim() : "",
+      bms: find(/母の父[：:]\s*([^)）]*)/)?.[1].trim() || "",
+      bloodline: sire,
+      odds: oddsMatch ? parseFloat(oddsMatch[1]) : undefined,
+      popularity: parseInt(find(/(\d+)番人気/)?.[1] || "0") || undefined,
+      useBlinkers: useBlinkers || undefined,
+      style: estimateStyle(pastRaces),
+      pastRaces,
+    });
+  });
+
+  return {
+    date, venue, raceNumber, distance, surface, condition: "良", headCount: horses.length, raceName,
+    startTime: startTime || undefined, horses, scratched, weightReady,
+  };
 }
 
 export function parseRakutenKeibaResultText(rawText: string): { race: Partial<Race>, result: RaceResult } {

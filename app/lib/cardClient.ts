@@ -1,11 +1,11 @@
-// 出馬表の取り込みAPI（JRA・地方）を画面側から呼ぶ
+// 出馬表の取り込み（画面側）
+//   地方: 公式のデータダウンロードをサーバー経由で自動取得する
+//   JRA: 公式サイトがプログラムからの取得を断っている（HTTP 403）ため、
+//        利用者が自分のブラウザで開いてコピーした出馬表を読む
 import { Horse, Race } from "../types";
 import { JRA_TRACKS, Meeting, NAR_TRACKS, RaceCard, RaceSummary, todayJst } from "./cardTypes";
+import { detectFormat, parseJRAOfficialText } from "./parser";
 import { generateId } from "./storage";
-
-export type Org = "jra" | "nar";
-export const SOURCE_NAME: Record<Org, string> = { jra: "JRA公式", nar: "地方競馬公式" };
-export const orgOf = (venue: string): Org => (NAR_TRACKS.includes(venue) ? "nar" : "jra");
 
 async function get<T>(path: string, params: Record<string, string> = {}): Promise<T> {
   let res: Response;
@@ -19,11 +19,26 @@ async function get<T>(path: string, params: Record<string, string> = {}): Promis
   return body as T;
 }
 
-export const getMeetings = (org: Org) => get<{ meetings: Meeting[] }>(`${org}/meetings`).then(r => r.meetings);
+export const getMeetings = () => get<{ meetings: Meeting[] }>("nar/meetings").then(r => r.meetings);
 export const getRaces = (date: string, venue: string) =>
-  get<{ races: RaceSummary[] }>(`${orgOf(venue)}/races`, { date, venue }).then(r => r.races);
+  get<{ races: RaceSummary[] }>("nar/races", { date, venue }).then(r => r.races);
 export const getCard = (date: string, venue: string, race: number) =>
-  get<{ card: RaceCard & { pastIncomplete?: boolean } }>(`${orgOf(venue)}/card`, { date, venue, race: String(race) }).then(r => r.card);
+  get<{ card: RaceCard & { pastIncomplete?: boolean } }>("nar/card", { date, venue, race: String(race) }).then(r => r.card);
+
+/** JRA公式の出馬表ページをコピーしたテキストを読む */
+export function cardFromJraText(text: string): RaceCard {
+  if (!text.trim()) throw new Error("コピーした内容が空です。JRAの出馬表ページ全体をコピーしてください。");
+  if (detectFormat(text) !== "jra_official") {
+    throw new Error("JRA公式の出馬表ではないようです。レースの出馬表ページを開き、ページ全体をコピーしてください。");
+  }
+  const { condition, ...r } = parseJRAOfficialText(text);
+  void condition; // 出馬表には当日の馬場状態が載っていない
+  if (!r.date || !r.raceNumber || !r.distance || !JRA_TRACKS.includes(r.venue)) {
+    throw new Error("レース情報を読み取れませんでした。ページの一部だけでなく、全体をコピーしてください。");
+  }
+  if (r.horses.length === 0) throw new Error("出走馬を読み取れませんでした。枠順の確定後に、ページ全体をコピーしてください。");
+  return { ...r, trackName: r.venue };
+}
 
 /** 取り込んだ内容を、予想画面に出す一文にする */
 export function describeCard(card: RaceCard & { pastIncomplete?: boolean }): string {
@@ -31,15 +46,14 @@ export function describeCard(card: RaceCard & { pastIncomplete?: boolean }): str
   if (card.scratched.length > 0) notes.push(`取消・除外: ${card.scratched.join("、")}`);
   const noOdds = card.horses.filter(h => !h.odds).length;
   if (noOdds > 0) notes.push(noOdds === card.horses.length ? "オッズは未発表です" : `${noOdds}頭のオッズがありません`);
+  if (NAR_TRACKS.includes(card.venue) && !card.condition) notes.push("馬場状態は未発表です");
   if (card.pastIncomplete) notes.push("過去の成績を一部取り込めていません");
-  return [`✅ ${SOURCE_NAME[orgOf(card.venue)]}の出馬表を取り込みました（${card.horses.length}頭）`, ...notes].join(" / ");
+  return [`✅ ${NAR_TRACKS.includes(card.venue) ? "地方競馬公式" : "JRA"}の出馬表を取り込みました（${card.horses.length}頭）`, ...notes].join(" / ");
 }
 
-/** 予想前に最新の出馬表へ更新できるレースか（結果入力前の、今日以降のJRAと本日の地方） */
+/** 予想前に最新の出馬表へ更新できるレースか（結果入力前の、本日の地方競馬） */
 export function canRefresh(race: Race): boolean {
-  if (race.result) return false;
-  return JRA_TRACKS.includes(race.venue) ? race.date >= todayJst()
-    : NAR_TRACKS.includes(race.venue) && race.date === todayJst();
+  return !race.result && NAR_TRACKS.includes(race.venue) && race.date === todayJst();
 }
 
 export function newRaceFromCard(card: RaceCard, condition: Race["condition"]): Race {

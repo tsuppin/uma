@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { CardFetchError, JRA_TRACKS, Meeting, NAR_TRACKS, RaceCard, RaceSummary } from "./cardTypes";
+import { CardFetchError, Meeting, NAR_TRACKS, RaceCard, RaceSummary } from "./cardTypes";
 
 interface Source {
   fetchMeetings(): Promise<Meeting[]>;
@@ -21,13 +21,13 @@ async function respond(work: () => Promise<unknown>): Promise<NextResponse> {
 function meetingParams(req: NextRequest): { date: string; venue: string } {
   const date = req.nextUrl.searchParams.get("date") || "";
   const venue = req.nextUrl.searchParams.get("venue") || "";
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || ![...JRA_TRACKS, ...NAR_TRACKS].includes(venue)) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !NAR_TRACKS.includes(venue)) {
     throw new CardFetchError("開催日か競馬場の指定が正しくありません。", 400);
   }
   return { date, venue };
 }
 
-/** JRA・地方で共通のAPI（開催一覧・レース一覧・出馬表） */
+/** 取り込みAPI（開催一覧・レース一覧・出馬表） */
 export function cardHandlers(source: Source) {
   return {
     meetings: () => respond(async () => ({ meetings: await source.fetchMeetings() })),

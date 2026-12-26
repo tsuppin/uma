@@ -1,4 +1,4 @@
-// 出馬表の自動取り込み（JRA・地方）で共通の型
+// 出馬表の取り込み（JRA・地方）で共通の型
 import { Race } from "../types";
 
 export interface Meeting { date: string; venue: string; label: string }
