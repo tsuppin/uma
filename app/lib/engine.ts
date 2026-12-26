@@ -8598,7 +8598,6 @@ export function calculateTsuchiyaScore(
       // ルール1: 軸最適（川田将雅、岩田望来）
       if (['川田将雅', '岩田望来'].some(j => horse.jockey!.includes(j))) {
         hanshinBonus += 20;
-        reliability += 15;
         hanshinReasons.push(`軸最適(${horse.jockey})`);
       }
       // ルール2: 単勝特注（武豊、西村淳也）
@@ -8615,7 +8614,6 @@ export function calculateTsuchiyaScore(
       // ルール4: 堅実評価（松山弘平、C.ルメール）
       else if (['松山弘平', 'ルメール'].some(j => horse.jockey!.includes(j))) {
         hanshinBonus += 15;
-        reliability += 10;
         hanshinReasons.push(`堅実評価(${horse.jockey})`);
       }
     }
