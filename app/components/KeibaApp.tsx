@@ -10,7 +10,8 @@ import {
   deleteRace,
   defaultState
 } from "../lib/storage";
-import { calculateTsuchiyaScore, generateFormation, generateLearningPatch, generateAILearningPatch, sortPredictions } from "../lib/engine";
+import { generateFormation, generateLearningPatch, generateAILearningPatch, sortPredictions } from "../lib/engine";
+import { predictRace } from "../lib/predict";
 import { canRefresh, describeCard, getCard, mergeCard, newRaceFromCard } from "../lib/cardClient";
 import type { RaceCard as FetchedCard } from "../lib/cardTypes";
 import AutoPredictPanel from "./AutoPredictPanel";
@@ -112,10 +113,9 @@ export default function KeibaApp() {
   // 予想を計算して保存する。未登録のレースは登録も行う
   const predictAndSave = (base: AppState, race: Race): AppState => {
     const withRace = base.races.some(r => r.id === race.id) ? base : addRace(base, race);
-    const predictions = race.horses.map(h =>
-      calculateTsuchiyaScore(h, race, withRace.learningPatches, withRace.masterData)
-    );
-    const sorted = sortPredictions(predictions);
+    const sorted = predictRace(race, withRace.learningPatches, withRace.masterData);
+    // JRAはオッズが出るまで予想できない（画面に「オッズ待ち」と出す）
+    if (sorted.length === 0) return updateRace(withRace, { ...race, predictions: undefined, formation: undefined } as Race);
     const formation = generateFormation(sorted, 'trifecta', race);
     return updateRace(withRace, { ...race, predictions: sorted, formation } as Race & { formation: unknown });
   };
@@ -194,7 +194,7 @@ export default function KeibaApp() {
       const topHorseNums = result.result.filter(r => r.rank <= 3).map(r => r.horseNumber);
       const winHorseNum = result.result.find(r => r.rank === 1)?.horseNumber;
       // スコア1位（◎本命）の予測を取得
-      const sortedPreds = [...predictions].sort((a, b) => b.potential - a.potential);
+      const sortedPreds = sortPredictions(predictions);
       const topPred = sortedPreds[0];
       const topPredTags = topPred?.tags || topPred?.aptitudeTags || [];
 

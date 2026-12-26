@@ -3,6 +3,7 @@ import { Horse, Prediction, Race, LearningPatch, Formation, MasterData } from '.
 import { calculateNARScore } from './engineNAR';
 import { calculateUnifiedWaveLevel } from './waveLevelCalculator';
 import { evaluateKnowledgeBase } from './ruleEngine';
+import { generateModelFormation, hasModelRanking } from './jraFormation';
 import hakodatePenaltyModel from '../../data/hakodate_summer_penalty_model.json';
 import { analyzeJockeyChange, analyzeWeight, analyzePassingPositions, getBestSpeedIndex, analyzeJockeyWeightDiff, analyzeOddsAndPopularity, analyzeIncidents, analyzeRotationBounceBack, analyzeTrainingTime, analyzePaceFromMasterData, analyzeCourseBias } from './evaluationUtils';
 
@@ -8758,6 +8759,7 @@ export function generateFormation(
   raceType: Formation['type'] = 'trifecta',
   race?: Race
 ): Formation {
+  if (hasModelRanking(predictions)) return generateModelFormation(predictions, raceType, race);
   const sorted = [...predictions].sort(
     (a, b) => b.potential - a.potential || b.darkness - a.darkness || a.horseNumber - b.horseNumber
   );
@@ -9267,7 +9269,7 @@ function combinations<T>(arr: T[], size: number): T[][] {
 }
 
 export function sortPredictions(predictions: Prediction[]): Prediction[] {
-  return [...predictions].sort((a, b) => b.potential - a.potential || b.darkness - a.darkness || a.horseNumber - b.horseNumber).map((p, i) => ({ ...p, rank: i + 1 }));
+  return [...predictions].sort((a, b) => (b.prob ?? 0) - (a.prob ?? 0) || b.potential - a.potential || b.darkness - a.darkness || a.horseNumber - b.horseNumber).map((p, i) => ({ ...p, rank: i + 1 }));
 }
 
 // AIを利用した非同期ラーニングパッチ生成

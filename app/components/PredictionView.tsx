@@ -2,6 +2,8 @@
 import { useState, useEffect } from "react";
 import { Race, Formation } from "../types";
 import { generateFormation } from "../lib/engine";
+import { hasModelRanking } from "../lib/jraFormation";
+import { waitingForOdds } from "../lib/jraModel";
 import MobileRaceEntry from "./MobileRaceEntry";
 import RacePaceChart from "./RacePaceChart";
 
@@ -60,6 +62,7 @@ export default function PredictionView({ race, onRunPrediction, onEnterResult, o
   const [formationType, setFormationType] = useState<Formation["type"]>("quinella");
   const predictions = race.predictions || [];
   const hasPrediction = predictions.length > 0;
+  const byModel = hasModelRanking(predictions);
 
   useEffect(() => {
     if (hasPrediction && race.waveLevel) {
@@ -102,6 +105,10 @@ export default function PredictionView({ race, onRunPrediction, onEnterResult, o
         </div>
       </div>
 
+      {!hasPrediction && waitingForOdds(race) && (
+        <div className="alert alert-warning" role="status">⏳ オッズ待ち: JRAの予想には単勝オッズが必要です。発売が始まったら「予想実行」を押してください。</div>
+      )}
+
       <nav className="tabs" aria-label="予測ビュータブ">
         <button type="button" className={`tab ${tab === "horses" ? "active" : ""}`} onClick={() => setTab("horses")}>🐴 出馬表</button>
         {hasPrediction && <>
@@ -123,10 +130,10 @@ export default function PredictionView({ race, onRunPrediction, onEnterResult, o
           <div className="card">
           <div className="card-header">
             <div className="card-title">📊 土屋プロトコル解析結果</div>
-            <div className="fs-xs text-muted">A評価（軸）: 上位3頭 / B評価（ヒモ穴）: Darkness上位</div>
+            <div className="fs-xs text-muted">{byModel ? "順位: 機械学習による3着内確率 / ルール点とタグは参考" : "A評価（軸）: 上位3頭 / B評価（ヒモ穴）: Darkness上位"}</div>
           </div>
           <table className="horse-table">
-            <thead><tr><th>順位</th><th>馬番</th><th>馬名</th><th>Potential</th><th>Darkness</th><th>タグ</th></tr></thead>
+            <thead><tr><th>順位</th><th>馬番</th><th>馬名</th><th>{byModel ? "3着内確率" : "Potential"}</th><th>{byModel ? "ルール点" : "Darkness"}</th><th>タグ</th></tr></thead>
             <tbody>
               {predictions.map((p, i) => {
                 const isAxis = i < 3;
@@ -141,17 +148,18 @@ export default function PredictionView({ race, onRunPrediction, onEnterResult, o
                     <td className={isAxis ? "fw-700" : ""}>
                       {p.horseName}
                       {isAxis && <span className="ml-6 fs-xs text-gold">◎軸</span>}
-                      {isDark && <span className="ml-6 fs-xs text-purple">▲闇</span>}
+                      {isDark && <span className="ml-6 fs-xs text-purple">{byModel ? "▲" : "▲闇"}</span>}
                     </td>
                     <td>
                       <div className="score-bar-wrap">
-                        <div className="score-bar w-80">
+                        {/* 確率はスマホ幅で切れないよう、棒グラフを省いて数字だけ出す */}
+                        {!byModel && <div className="score-bar w-80">
                           <div className="score-bar-fill" style={{ width: `${(p.potential / maxPotential) * 100}%`, background: isAxis ? "var(--gradient-gold)" : "var(--gradient-blue)" }} />
-                        </div>
-                        <span className={`score-value ${isAxis ? "text-gold" : "text-primary"}`}>{p.potential}</span>
+                        </div>}
+                        <span className={`score-value ${isAxis ? "text-gold" : "text-primary"}`}>{byModel ? (p.prob === undefined ? "オッズなし" : `${p.potential}%`) : p.potential}</span>
                       </div>
                     </td>
-                    <td className="fw-600 fs-sm text-purple">{p.darkness.toFixed(2)}</td>
+                    <td className="fw-600 fs-sm text-purple">{byModel ? p.ruleScore ?? "-" : p.darkness.toFixed(2)}</td>
                     <td>
                       <div className="tags-wrap">
                         {(p.aptitudeTags || []).slice(0, 3).map((tag, ti) => <span key={ti} className={`tag ${isAxis ? "tag-gold" : "tag-blue"}`}>{tag}</span>)}

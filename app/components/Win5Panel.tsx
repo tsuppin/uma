@@ -1,7 +1,8 @@
 "use client";
 import { useState } from "react";
 import { AppState } from "../types";
-import { calculateTsuchiyaScore, sortPredictions } from "../lib/engine";
+import { sortPredictions } from "../lib/engine";
+import { predictRace } from "../lib/predict";
 
 export default function Win5Panel({ state }: { state: AppState }) {
   const [selectedRaceIds, setSelectedRaceIds] = useState<string[]>([]);
@@ -21,7 +22,7 @@ export default function Win5Panel({ state }: { state: AppState }) {
     const picks = selectedRaceIds.map(id => {
       const race = state.races.find(r => r.id === id);
       if (!race) return { raceId: id, picks: [] };
-      const preds = race.predictions || race.horses.map(h => calculateTsuchiyaScore(h, race, state.learningPatches, state.masterData));
+      const preds = race.predictions || predictRace(race, state.learningPatches, state.masterData);
       const sorted = sortPredictions(preds);
       return { raceId: id, picks: sorted.slice(0, 3).map(p => p.horseNumber) };
     });
@@ -98,13 +99,14 @@ export default function Win5Panel({ state }: { state: AppState }) {
             {win5Picks.map((pick, i) => {
               const race = state.races.find(r => r.id === pick.raceId);
               if (!race) return null;
-              const preds = race.predictions || race.horses.map(h => calculateTsuchiyaScore(h, race, state.learningPatches, state.masterData));
+              const preds = race.predictions || predictRace(race, state.learningPatches, state.masterData);
               const sorted = sortPredictions(preds);
               return (
                 <div key={pick.raceId} className="bg-surface rounded-8 p-14 border">
                   <div className="fw-700 mb-10 fs-md">
                     レース{i + 1}: {race.venue} {race.raceNumber}R {race.raceName}
                   </div>
+                  {pick.picks.length === 0 && <div className="fs-sm text-muted">⏳ オッズ待ち（発表後に解析し直してください）</div>}
                   <div className="flex gap-8 flex-wrap">
                     {pick.picks.map((num, j) => {
                       const pred = sorted.find(p => p.horseNumber === num);
@@ -114,7 +116,7 @@ export default function Win5Panel({ state }: { state: AppState }) {
                         <div key={num} className={`p-8-12 border rounded-8 text-center min-w-80 ${isFavorite ? "border-gold bg-gold-20" : "bg-elevated"}`}>
                           <div className={`fw-900 fs-lg ${isFavorite ? "text-gold" : "text-primary"}`}>{num}番</div>
                           <div className="fs-xs text-secondary ellipsis max-w-80">{horse?.name}</div>
-                          <div className="fs-xs text-muted">EV: {pred?.potential}</div>
+                          <div className="fs-xs text-muted">{pred?.prob !== undefined ? `3着内 ${pred.potential}%` : `EV: ${pred?.potential}`}</div>
                           {isFavorite && <div className="fs-xs text-gold fw-700">◎本命</div>}
                         </div>
                       );

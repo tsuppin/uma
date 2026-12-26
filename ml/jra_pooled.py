@@ -5,6 +5,9 @@
 #   学習:  python ml/jra_pooled.py
 #   検証:  python ml/jra_pooled.py --eval      （最新年を除いて学習し、最新年で評価）
 #   年を追加したとき: python ml/jra_pooled.py --rebuild-calendar
+#   画面アプリ用に書き出すだけ: python ml/jra_pooled.py --export-app （学習時は自動で書き出す）
+#
+# 画面アプリは app/lib/jraModel.ts で同じ計算をしている。特徴量を変えるときは両方を直すこと。
 #
 # 予測 = オッズから求めた確率（ロジスティック回帰）を土台に、LightGBM で補正する。
 #
@@ -31,6 +34,7 @@ DATA_DIR = os.path.join(BASE_DIR, 'keiba_data')
 CALENDAR_PATH = os.path.join(BASE_DIR, 'ml', 'jra_calendar.json')
 MODEL_PATH = os.path.join(DATA_DIR, 'jra_pooled_model.txt')
 META_PATH = os.path.join(DATA_DIR, 'jra_pooled_meta.json')
+APP_MODEL_PATH = os.path.join(BASE_DIR, 'app', 'lib', 'jraModel.json')
 
 VENUE_CODES = {'札幌': '01', '函館': '02', '福島': '03', '新潟': '04', '東京': '05',
                '中山': '06', '中京': '07', '京都': '08', '阪神': '09', '小倉': '10'}
@@ -235,6 +239,30 @@ def load_model():
         return lgb.Booster(model_file=MODEL_PATH), json.load(f)
 
 
+def export_app_model():
+    """
+    保存済みのモデルを、画面アプリが読むJSONに書き出す。
+    木: f=特徴量番号 t=しきい値 d=欠損の扱い（0:0とみなす 1:左へ 2:右へ） l,r=子（負なら葉 ~i） v=葉の値
+    """
+    with open(META_PATH, encoding='utf-8') as f:
+        meta = json.load(f)
+    with open(MODEL_PATH, encoding='utf-8') as f:
+        blocks = f.read().split('end of trees')[0].split('\nTree=')[1:]
+    trees = []
+    for block in blocks:
+        kv = dict(line.split('=', 1) for line in block.splitlines()[1:] if '=' in line)
+        ints = {k: [int(x) for x in kv[k].split()] for k in ('split_feature', 'decision_type', 'left_child', 'right_child')}
+        missing = {2: 0, 0: 0, 10: 1, 8: 2}  # LightGBM の decision_type（数値の分岐のみ）
+        trees.append({'f': ints['split_feature'], 't': [float(x) for x in kv['threshold'].split()],
+                      'd': [missing[x] for x in ints['decision_type']],
+                      'l': ints['left_child'], 'r': ints['right_child'],
+                      'v': [float(x) for x in kv['leaf_value'].split()]})
+    keys = ('features', 'coef', 'intercept', 'jockey_te', 'jockey_mean', 'years')
+    with open(APP_MODEL_PATH, 'w', encoding='utf-8') as f:
+        json.dump({**{k: meta[k] for k in keys}, 'trees': trees}, f, ensure_ascii=False, separators=(',', ':'))
+    print(f"[SAVE] {APP_MODEL_PATH}（{len(trees)}本）")
+
+
 def _day_number(s) -> float:
     try:
         return date.fromisoformat(s).toordinal()
@@ -342,8 +370,12 @@ def main():
     ap = argparse.ArgumentParser(description='JRA全場まとめ + 前走成績モデルの学習')
     ap.add_argument('--eval', action='store_true', help='最新年で検証だけ行う（モデルは保存しない）')
     ap.add_argument('--rebuild-calendar', action='store_true', help='開催順を推定し直す')
+    ap.add_argument('--export-app', action='store_true', help='学習せず、保存済みモデルを画面アプリ用に書き出す')
     args = ap.parse_args()
 
+    if args.export_app:
+        export_app_model()
+        return
     results = load_results()
     if args.rebuild_calendar:
         with open(CALENDAR_PATH, 'w', encoding='utf-8') as f:
@@ -360,6 +392,7 @@ def main():
     with open(META_PATH, 'w', encoding='utf-8') as f:
         json.dump(meta, f, ensure_ascii=False, indent=1)
     print(f"[SAVE] {MODEL_PATH}")
+    export_app_model()
 
 
 if __name__ == '__main__':
