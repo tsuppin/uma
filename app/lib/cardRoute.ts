@@ -3,6 +3,7 @@ import { CardFetchError, FetchedResult, JRA_TRACKS, Meeting, NAR_TRACKS, RaceCar
 
 interface Source {
   fetchMeetings(): Promise<Meeting[]>;
+  fetchMeetingsOn(date: string): Promise<Meeting[]>;
   fetchRaces(date: string, venue: string): Promise<RaceSummary[]>;
   fetchCard(date: string, venue: string, raceNumber: number): Promise<RaceCard>;
 }
@@ -43,7 +44,12 @@ export const resultHandler = (fetchResult: (date: string, venue: string, race: n
 /** 取り込みAPI（開催一覧・レース一覧・出馬表） */
 export function cardHandlers(source: Source) {
   return {
-    meetings: () => respond(async () => ({ meetings: await source.fetchMeetings() })),
+    // date を付けるとその日の開催、付けなければ予想できる開催
+    meetings: (req: NextRequest) => respond(async () => {
+      const date = req.nextUrl.searchParams.get("date");
+      if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new CardFetchError("開催日の指定が正しくありません。", 400);
+      return { meetings: await (date ? source.fetchMeetingsOn(date) : source.fetchMeetings()) };
+    }),
     races: (req: NextRequest) => respond(async () => {
       const { date, venue } = meetingParams(req);
       return { races: await source.fetchRaces(date, venue) };

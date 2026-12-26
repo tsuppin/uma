@@ -24,10 +24,11 @@ import PredictionView from "./PredictionView";
 import ResultInput from "./ResultInput";
 import LearningPanel from "./LearningPanel";
 import Win5Panel from "./Win5Panel";
+import ResultsPanel from "./ResultsPanel";
 import StatsPanel from "./StatsPanel";
 import BacktestPanel from "./BacktestPanel";
 
-type View = "dashboard" | "new_race" | "prediction" | "result" | "learning" | "win5" | "stats" | "backtest";
+type View = "dashboard" | "new_race" | "prediction" | "result" | "learning" | "win5" | "stats" | "backtest" | "results";
 
 export default function KeibaApp() {
   const [state, setState] = useState<AppState>(defaultState);
@@ -315,6 +316,7 @@ export default function KeibaApp() {
           ["dashboard", "🏠", "ダッシュボード"],
           ["new_race", "🏇", "レース予想"],
           ["win5", "🎯", "WIN5予想"],
+          ["results", "🏁", "レース結果"],
           ["stats", "📈", "成績・統計"],
           ["backtest", "🔬", "バックテスト分析"],
         ] as [View, string, string][]).map(([v, icon, label]) => (
@@ -391,6 +393,7 @@ export default function KeibaApp() {
         {view === "win5" && (
           <Win5Panel state={state} busy={isProcessing} onLoad={handleWin5} />
         )}
+        {view === "results" && <ResultsPanel />}
         {view === "stats" && (
           <StatsPanel state={state} onReset={() => {
             if (confirm("すべての成績データをリセットしますか？この操作は取り消せません。")) {

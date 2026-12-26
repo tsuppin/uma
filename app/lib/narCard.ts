@@ -413,6 +413,19 @@ export async function fetchMeetings(): Promise<Meeting[]> {
   return NAR_TRACKS.filter(v => races.some(r => r["競馬場"] === v)).map(venue => ({ date: todayJst(), venue, label: venue }));
 }
 
+/** 前日以前の結果。月次ファイルに載っている分（直近14開催日）だけ */
+async function pastResults(date: string): Promise<Month["results"]> {
+  const [y, m] = date.split("-").map(Number);
+  return (await getMonth(y, m, date.slice(0, 7) === todayJst().slice(0, 7))).results;
+}
+
+/** 指定した日の開催（結果の表示用） */
+export async function fetchMeetingsOn(date: string): Promise<Meeting[]> {
+  if (date >= todayJst()) return date === todayJst() ? fetchMeetings() : [];
+  const keys = Object.keys(await pastResults(date)), ymd = date.replace(/-/g, "");
+  return NAR_TRACKS.filter(v => keys.some(k => k.startsWith(`${v}|${ymd}|`))).map(venue => ({ date, venue, label: venue }));
+}
+
 async function racesAt(date: string, venue: string) {
   const { data, races } = await todaysRaces();
   const found = date === todayJst() ? races.filter(r => r["競馬場"] === venue) : [];
@@ -421,6 +434,11 @@ async function racesAt(date: string, venue: string) {
 }
 
 export async function fetchRaces(date: string, venue: string): Promise<RaceSummary[]> {
+  if (date < todayJst()) { // 前日以前は結果の出たレースだけ（月次データにはレース名を残していない）
+    const prefix = `${venue}|${date.replace(/-/g, "")}|`;
+    return Object.keys(await pastResults(date)).filter(k => k.startsWith(prefix))
+      .map(k => ({ raceNumber: Number(k.slice(prefix.length)), name: "", startTime: "" })).sort((a, b) => a.raceNumber - b.raceNumber);
+  }
   return (await racesAt(date, venue)).races.map(r => ({
     raceNumber: num(r["レース番号"]), name: r["レース名"] || r["競走種類名称"] || "", startTime: toStart(r["発走時刻"]),
   }));
@@ -445,7 +463,5 @@ export async function fetchResult(date: string, venue: string, raceNumber: numbe
     const key = raceKey(race);
     return buildResult(race, data.horselist.filter(h => raceKey(h) === key), data.payback.filter(p => raceKey(p) === key));
   }
-  const [y, m] = date.split("-").map(Number);
-  const month = await getMonth(y, m, date.slice(0, 7) === todayJst().slice(0, 7));
-  return month.results[`${venue}|${date.replace(/-/g, "")}|${raceNumber}`] ?? null;
+  return (await pastResults(date))[`${venue}|${date.replace(/-/g, "")}|${raceNumber}`] ?? null;
 }

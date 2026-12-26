@@ -22,6 +22,8 @@ export type Org = "jra" | "nar";
 const orgOf = (venue: string): Org => (NAR_TRACKS.includes(venue) ? "nar" : "jra");
 
 export const getMeetings = (org: Org) => get<{ meetings: Meeting[] }>(`${org}/meetings`).then(r => r.meetings);
+/** 指定した日の開催（結果の表示用） */
+export const getMeetingsOn = (org: Org, date: string) => get<{ meetings: Meeting[] }>(`${org}/meetings`, { date }).then(r => r.meetings);
 export const getRaces = (date: string, venue: string) =>
   get<{ races: RaceSummary[] }>(`${orgOf(venue)}/races`, { date, venue }).then(r => r.races);
 export const getCard = (date: string, venue: string, race: number) =>

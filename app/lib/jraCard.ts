@@ -120,6 +120,12 @@ export async function fetchMeetings(): Promise<Meeting[]> {
   return collect([saturday, addDays(saturday, 1)]);
 }
 
+/** 指定した日の開催（結果の表示用） */
+export async function fetchMeetingsOn(date: string): Promise<Meeting[]> {
+  const list = await getList(date);
+  return JRA_TRACKS.filter(v => list.some(r => r.venue === v)).map(venue => ({ date, venue, label: venue }));
+}
+
 export async function racesAt(date: string, venue: string): Promise<Listed[]> {
   const list = (await getList(date)).filter(r => r.venue === venue);
   if (list.length === 0) throw new CardFetchError(`${date} ${venue}の出馬表は、まだ公開されていません。`, 404);

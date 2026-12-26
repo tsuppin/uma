@@ -910,7 +910,7 @@ body {
     right: 0;
     height: 60px;
     flex-direction: row;
-    justify-content: space-around;
+    justify-content: flex-start; /* 項目が画面幅を超えても左端が隠れないように */
     align-items: center;
     padding: 0 8px;
     border-right: none;
@@ -934,6 +934,7 @@ body {
     border: none;
     border-radius: 0;
     min-width: 60px;
+    flex: 1 0 auto;
     justify-content: center;
   }
 
