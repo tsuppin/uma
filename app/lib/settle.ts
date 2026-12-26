@@ -1,7 +1,8 @@
 // レース結果の登録（的中判定・払戻の計算・成績とタグ集計への反映）
 import { AppState, Formation, LearningPatch, Race, RaceResult } from "../types";
 import type { FetchedResult } from "./cardTypes";
-import { generateFormation, sortPredictions } from "./engine";
+import { sortPredictions } from "./engine";
+import { generateFormation } from "./formation";
 import { addLearningPatch, addResult, saveState } from "./storage";
 
 type HitKey = "win" | "wide" | "trio" | "trifecta" | "quinella" | "exacta";

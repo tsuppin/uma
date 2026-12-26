@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Race, RaceResult } from "../types";
-import { generateFormation } from "../lib/engine";
+import { generateFormation } from "../lib/formation";
 import { parseJRAOfficialResultText, parseRakutenResultForResultInput } from "../lib/parser";
 import MobileRaceResult from "./MobileRaceResult";
 

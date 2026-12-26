@@ -10,7 +10,8 @@ import {
   defaultState,
   saveState
 } from "../lib/storage";
-import { generateFormation, generateAILearningPatch } from "../lib/engine";
+import { generateAILearningPatch } from "../lib/engine";
+import { generateFormation } from "../lib/formation";
 import { predictRace } from "../lib/predict";
 import { registerResult } from "../lib/settle";
 import { win5Tickets } from "../lib/win5Tickets";

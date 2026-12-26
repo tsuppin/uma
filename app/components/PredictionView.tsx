@@ -1,8 +1,7 @@
 "use client";
 import { useState, useEffect } from "react";
 import { Race, Formation } from "../types";
-import { generateFormation } from "../lib/engine";
-import { hasModelRanking } from "../lib/jraFormation";
+import { generateFormation, hasModelRanking } from "../lib/formation";
 import { waitingForOdds } from "../lib/jraModel";
 import MobileRaceEntry from "./MobileRaceEntry";
 import RacePaceChart from "./RacePaceChart";
@@ -44,12 +43,12 @@ function RiskBadge({ level }: { level: "safe" | "normal" | "risk" }) {
 }
 
 const TICKET_TYPES: { value: Formation["type"]; label: string; icon: string; desc: string }[] = [
-  { value: "win",             label: "単勝",   icon: "🥇", desc: "1点集中・最高回収率" },
-  { value: "exacta",          label: "馬単",   icon: "🎯", desc: "裏表注意" },
-  { value: "wide",           label: "ワイド", icon: "🌊", desc: "プロ推奨・最強馬券" },
-  { value: "quinella",       label: "馬連",   icon: "🔗", desc: "最大5点以内" },
-  { value: "trifecta_exact", label: "三連単", icon: "⚡", desc: "4点以内・着順確定時のみ" },
-  { value: "trifecta",       label: "三連複", icon: "🎰", desc: "荒れた時に回収" },
+  { value: "win",             label: "単勝",   icon: "🥇", desc: "1点" },
+  { value: "exacta",          label: "馬単",   icon: "🎯", desc: "2点" },
+  { value: "wide",           label: "ワイド", icon: "🌊", desc: "1点" },
+  { value: "quinella",       label: "馬連",   icon: "🔗", desc: "1点" },
+  { value: "trifecta_exact", label: "三連単", icon: "⚡", desc: "2点" },
+  { value: "trifecta",       label: "三連複", icon: "🎰", desc: "1点" },
 ];
 
 export default function PredictionView({ race, onRunPrediction, onEnterResult, onBack }: {
@@ -215,10 +214,10 @@ export default function PredictionView({ race, onRunPrediction, onEnterResult, o
                 const isActive = formationType === t.value;
                 return (
                   <button key={t.value} type="button" onClick={() => setFormationType(t.value)}
-                    style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "3px", padding: "10px 16px", border: isActive ? "2px solid var(--color-gold)" : "1px solid var(--border-color)", borderRadius: "10px", background: isActive ? "var(--bg-gold-muted)" : "var(--bg-elevated)", cursor: "pointer", transition: "all 0.2s", minWidth: "72px" }}>
+                    style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "3px", padding: "10px 16px", border: isActive ? "2px solid var(--accent-gold)" : "1px solid var(--border-color)", borderRadius: "10px", background: isActive ? "var(--bg-gold-muted)" : "var(--bg-elevated)", cursor: "pointer", transition: "all 0.2s", minWidth: "72px" }}>
                     <span style={{ fontSize: "1.4rem" }}>{t.icon}</span>
-                    <span style={{ fontWeight: 700, fontSize: "0.85rem", color: isActive ? "var(--color-gold)" : "var(--text-primary)" }}>{t.label}</span>
-                    <span style={{ fontSize: "0.62rem", color: isActive ? "var(--color-gold)" : "var(--text-muted)", whiteSpace: "nowrap" }}>{t.desc}</span>
+                    <span style={{ fontWeight: 700, fontSize: "0.85rem", color: isActive ? "var(--accent-gold)" : "var(--text-primary)" }}>{t.label}</span>
+                    <span style={{ fontSize: "0.62rem", color: isActive ? "var(--accent-gold)" : "var(--text-muted)", whiteSpace: "nowrap" }}>{t.desc}</span>
                   </button>
                 );
               })}
