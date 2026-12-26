@@ -14,6 +14,7 @@
 # =============================================================================
 
 import argparse
+import functools
 import glob
 import json
 import os
@@ -33,6 +34,9 @@ META_PATH = os.path.join(DATA_DIR, 'jra_pooled_meta.json')
 
 VENUE_CODES = {'札幌': '01', '函館': '02', '福島': '03', '新潟': '04', '東京': '05',
                '中山': '06', '中京': '07', '京都': '08', '阪神': '09', '小倉': '10'}
+ROMAN_VENUES = {'sapporo': '札幌', 'hakodate': '函館', 'fukushima': '福島', 'niigata': '新潟', 'tokyo': '東京',
+                'nakayama': '中山', 'chukyo': '中京', 'kyoto': '京都', 'hanshin': '阪神', 'kokura': '小倉'}
+MARKS = ['◎', '◯', '▲', '△', '△', '△']
 
 FEATURES = [
     'frame', 'number', 'kinryo', 'odds', 'pop', 'age', 'sex', 'jockey_te', 'imp', 'heads',
@@ -225,6 +229,7 @@ def predict_frame(d: pd.DataFrame, booster, meta: dict) -> np.ndarray:
 # 推論（出馬表 → 予想）
 # =============================================================================
 
+@functools.lru_cache(maxsize=1)
 def load_model():
     with open(META_PATH, encoding='utf-8') as f:
         return lgb.Booster(model_file=MODEL_PATH), json.load(f)
@@ -281,6 +286,42 @@ def predict_card(parsed: dict):
     d['score'] = predict_frame(d, booster, meta)
     unknown = d.loc[~d['jockey'].isin(list(meta['jockey_te'])), 'jockey_name'].tolist()
     return d.sort_values('score', ascending=False).reset_index(drop=True), dropped, unknown
+
+
+def predict_text(text: str, venue: str = None):
+    """
+    JRA出馬表テキストを予想する。predict_race.py と api/main.py の共通入口。
+
+    venue は「東京」か 'tokyo'。省略すると出馬表の競馬場を使う。
+    戻り値: (race_info, 予想の表, 注意書きのリスト)。予想できない入力は ValueError。
+    """
+    from text_parser import parse_text
+
+    if venue:
+        venue = ROMAN_VENUES.get(venue.strip().lower(), venue.strip())
+        if venue not in VENUE_CODES:
+            raise ValueError(f"{venue} は未対応です（JRA10場のみ対応）。")
+    parsed = parse_text(text)
+    if parsed.get('format') != 'jra' or not parsed['horses']:
+        raise ValueError("JRAの出馬表として読み取れませんでした。")
+    info = parsed['race_info']
+    found = info.get('venue')
+    if found not in VENUE_CODES or (venue and found != venue):
+        raise ValueError(f"出馬表の競馬場は「{found or '不明'}」です（指定: {venue or 'なし'}）。")
+
+    df, dropped, unknown = predict_card(parsed)
+    if df.empty:
+        raise ValueError("単勝オッズが1頭も読み取れませんでした。"
+                         "このモデルはオッズを土台にしているため、オッズなしでは予想できません。")
+    notes = []
+    if dropped:
+        notes.append(f"オッズがない馬を除いて予想します（取消・除外など）: {'、'.join(dropped)}")
+    if unknown:
+        notes.append(f"成績データにない騎手（平均値で補完）: {'、'.join(unknown)}")
+    if VENUE_CODES[found] not in load_model()[1]['venues']:
+        notes.append(f"{found}の成績データがないため、他場のデータだけで予想しています。{found}での精度は未確認です。")
+    df['mark'] = (MARKS + [''] * len(df))[:len(df)]
+    return info, df, notes
 
 
 # =============================================================================

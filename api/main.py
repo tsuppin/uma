@@ -2,56 +2,21 @@
 api/main.py
 =============================================================================
 Tsuchiya Protocol-Omega API
-32特徴量対応版（前走データ + 騎手・種牡馬・調教師TE + 地方競馬特化ファクター + 物理環境ファクター追加）
 
-特徴量一覧（順序厳守）:
-  [ベース 15]
-  1.  wakuban            枠番
-  2.  umaban             馬番
-  3.  kinryo             斤量
-  4.  tansho             単勝オッズ
-  5.  ninki              人気
-  6.  nenrei             年齢
-  7.  seibetsu           性別 (牡=0, 牝=1, セン=2)
-  8.  bataiju_base       馬体重（kg）
-  9.  bataiju_zohen      馬体重増減（kg）
-  10. kinryo_weight_ratio 斤量体重比（斤量 / 馬体重）
-  11. race_month         出走月（1〜12）
-  12. cushion_value      クッション値 (デフォルト: 9.5)
-  13. moisture           含水率 (デフォルト: 10.0)
-  14. is_roberto_line    Roberto系種牡馬フラグ（1.0=該当, 0.0=非該当）
-  15. is_heavy_track_sire 道悪パワー型種牡馬フラグ（1.0=該当, 0.0=非該当）
+POST /api/predict     JRA出馬表テキストから予想（全場まとめ + 前走成績モデル: ml/jra_pooled.py）
+GET  /api/venues      対応競馬場
+GET  /health          稼働確認
+POST /api/predict/v5  旧v5モデル（Keiba_AI_Models）
+POST /api/learn/v5    旧v5モデルの追加学習
 
-  [前走・展開 14]
-  16. prev_result        前走着順
-  17. prev_last3f        前走上がり3F（秒）
-  18. prev_time_diff     前走タイム差（1着との差・秒）
-  19. prev_popularity    前走人気
-  20. prev_distance      前走距離（m）
-  21. distance_change    距離変化（今走 - 前走, m）
-  22. interval_weeks     出走間隔（週）
-  23. prev_top3_flag     前走3着以内フラグ（0 or 1）
-  24. is_jockey_changed  乗り替わりフラグ（0=継続, 1=乗り替わり）
-  25. jockey_te_diff     今走と前走の騎手TE勝率の差分（強化乗り替わり指標）
-  26. is_transfer        転入初戦フラグ（前走と競馬場が異なれば1.0）
-  27. class_drop_flag    降級馬フラグ（前走からクラスが落ちていれば1.0）
-  28. first_corner_pos   前走初角順位（例: 3-3-2 なら 3.0）
-  29. makuri_flag        前走マクリフラグ（道中で順位を3つ以上上げたら1.0）
-
-  [Target Encoding 3]
-  30. jockey_win_rate_te 騎手×会場の勝率（Target Encoding）
-  31. sire_win_rate_te   種牡馬×会場の勝率（Target Encoding）
-  32. trainer_win_rate_te 調教師×会場の勝率（Target Encoding）
+起動: python api/main.py   （必要: fastapi uvicorn lightgbm pandas numpy）
 =============================================================================
 """
 
-import sys
-import io
 import os
-import glob
-from contextlib import asynccontextmanager
-import lightgbm as lgb
-import numpy as np
+import sys
+from typing import Optional
+
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -59,7 +24,10 @@ from pydantic import BaseModel, Field
 # =============================================================================
 # API メタデータ定義
 # =============================================================================
-import sys
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(BASE_DIR, 'ml'))
+from jra_pooled import ROMAN_VENUES, VENUE_CODES, load_model, predict_text
+
 sys.path.append('Keiba_AI_Models')
 try:
     import keiba_system
@@ -73,8 +41,8 @@ except ImportError:
 
 app = FastAPI(
     title="Tsuchiya Protocol-Omega API",
-    description="32特徴量対応 競馬予測推論エンジン",
-    version="4.0.0"
+    description="JRA出馬表テキストから3着以内確率を予想するAPI",
+    version="5.0.0"
 )
 
 app.add_middleware(
@@ -86,80 +54,33 @@ app.add_middleware(
 )
 
 # =============================================================================
-# モデルロード（競馬場別に複数モデルを管理）
-# =============================================================================
-
-SUPPORTED_VENUES = [
-    'tokyo', 'nakayama', 'kyoto', 'hanshin', 'chukyo',
-    'niigata', 'fukushima', 'kokura', 'hakodate', 'sapporo'
-]
-
-# 起動場所に依存しないよう、リポジトリ直下の keiba_data/ を基準にする
-MODEL_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'keiba_data')
-
-models: dict = {}
-
-for venue in SUPPORTED_VENUES:
-    model_path = os.path.join(MODEL_DIR, f'{venue}_ensemble_model.txt')
-    if os.path.exists(model_path):
-        try:
-            models[venue] = lgb.Booster(model_file=model_path)
-            print(f"✅ モデルロード成功: {venue}")
-        except Exception as e:
-            print(f"⚠️  モデルロード失敗 [{venue}]: {e}")
-    else:
-        print(f"⚠️  モデルファイル未検出: {model_path}")
-
-# =============================================================================
 # リクエスト・レスポンス定義
 # =============================================================================
 
-class HorseFeatures(BaseModel):
-    """1頭分の特徴量（18項目）"""
-    # ---- ベース特徴量 ----
-    wakuban:            float = Field(..., description="枠番")
-    umaban:             float = Field(..., description="馬番")
-    kinryo:             float = Field(..., description="斤量（kg）")
-    tansho:             float = Field(default=0.0, description="単勝オッズ")
-    ninki:              float = Field(default=0.0, description="人気順位")
-    nenrei:             float = Field(default=4.0, description="年齢")
-    seibetsu:           float = Field(default=0.0, description="性別: 牡=0, 牝=1, セン=2")
-    bataiju_base:       float = Field(default=480.0, description="馬体重（kg）")
-    bataiju_zohen:      float = Field(default=0.0, description="馬体重増減（kg）")
-    kinryo_weight_ratio: float = Field(default=0.114, description="斤量体重比")
-    race_month:         float = Field(default=6.0, description="出走月")
-    cushion_value:      float = Field(default=9.5, description="クッション値")
-    moisture:           float = Field(default=10.0, description="含水率")
-    is_roberto_line:    float = Field(default=0.0, description="Roberto系フラグ")
-    is_heavy_track_sire: float = Field(default=0.0, description="道悪パワー型種牡馬フラグ")
-    # ---- 前走特徴量 ----
-    prev_result:        float = Field(default=0.0, description="前走着順（不明=0）")
-    prev_last3f:        float = Field(default=0.0, description="前走上がり3F（秒）")
-    prev_time_diff:     float = Field(default=0.0, description="前走タイム差（秒）")
-    prev_popularity:    float = Field(default=0.0, description="前走人気")
-    prev_distance:      float = Field(default=0.0, description="前走距離（m）")
-    distance_change:    float = Field(default=0.0, description="距離変化（今走-前走, m）")
-    interval_weeks:     float = Field(default=4.0, description="出走間隔（週）")
-    prev_top3_flag:     float = Field(default=0.0, description="前走3着以内フラグ")
-    is_jockey_changed:  float = Field(default=0.0, description="乗り替わりフラグ(1=乗替, 0=継続)")
-    jockey_te_diff:     float = Field(default=0.0, description="今走と前走の騎手TE勝率差分")
-    is_transfer:        float = Field(default=0.0, description="転入初戦フラグ")
-    class_drop_flag:    float = Field(default=0.0, description="降級馬フラグ")
-    first_corner_pos:   float = Field(default=0.0, description="前走初角位置")
-    makuri_flag:        float = Field(default=0.0, description="前走マクリフラグ")
-    overall_pack_length: float = Field(default=0.0, description="前走馬群の長さ")
-    overall_is_compact: float = Field(default=0.0, description="前走密集ペースフラグ")
-    overall_is_elongated: float = Field(default=0.0, description="前走縦長ペースフラグ")
-    # ---- Target Encoding ----
-    jockey_win_rate_te: float = Field(default=0.1, description="騎手×会場の勝率（TE）")
-    sire_win_rate_te:   float = Field(default=0.1, description="種牡馬×会場の勝率（TE）")
-    trainer_win_rate_te: float = Field(default=0.1, description="調教師×会場の勝率（TE）")
+class CardInput(BaseModel):
+    """JRA出馬表のテキスト"""
+    text:  str = Field(..., max_length=500_000, description="JRA公式サイトの出馬表を貼り付けたテキスト（単勝オッズを含むこと）")
+    venue: Optional[str] = Field(default=None, description="競馬場（東京 / tokyo）。省略時は出馬表から判定")
 
 
-class RaceInput(BaseModel):
-    """レース入力（複数頭対応）"""
-    venue:  str = Field(..., description=f"競馬場コード: {SUPPORTED_VENUES}")
-    horses: list[HorseFeatures]
+class CardPrediction(BaseModel):
+    rank:             int
+    mark:             str
+    horse_number:     int
+    horse_name:       str
+    jockey:           str
+    top3_probability: float
+    rank_score:       float   # 同レース内での相対スコア（0〜100）
+
+
+class CardResponse(BaseModel):
+    venue:       str
+    date:        str
+    race_number: int
+    race_name:   str
+    horse_count: int
+    warnings:    list[str]
+    predictions: list[CardPrediction]
 
 
 class HorsePrediction(BaseModel):
@@ -195,118 +116,49 @@ class V5LearnInput(BaseModel):
     results: list[dict] # {horse_number, horse_name, jockey, trainer, horse_weight, jockey_weight, actual_rank}
 
 # =============================================================================
-# ヘルパー関数
-# =============================================================================
-
-FEATURE_ORDER = [
-    'wakuban', 'umaban', 'kinryo', 'tansho', 'ninki',
-    'nenrei', 'seibetsu', 'bataiju_base', 'bataiju_zohen',
-    'kinryo_weight_ratio', 'race_month',
-    'cushion_value', 'moisture',
-    'is_roberto_line', 'is_heavy_track_sire',
-    'prev_result', 'prev_last3f', 'prev_time_diff', 'prev_popularity',
-    'prev_distance', 'distance_change', 'interval_weeks', 'prev_top3_flag',
-    'is_jockey_changed', 'jockey_te_diff',
-    'is_transfer', 'class_drop_flag', 'first_corner_pos', 'makuri_flag',
-    'jockey_win_rate_te', 'sire_win_rate_te', 'trainer_win_rate_te'
-]
-
-def horse_to_array(h: HorseFeatures) -> list[float]:
-    return [getattr(h, feat) for feat in FEATURE_ORDER]
-
-
-# =============================================================================
 # エンドポイント
 # =============================================================================
 
-@app.post("/api/predict", response_model=PredictionResponse)
-def predict_race(data: RaceInput):
-    """
-    複数頭分の特徴量を受け取り、各馬の「3着以内確率」を返す。
-    同レース内での相対スコア（rank_score）も付加する。
-    """
-    venue = data.venue.lower()
-
-    if venue not in models:
-        raise HTTPException(
-            status_code=503,
-            detail=f"競馬場 '{venue}' のモデルが利用できません。"
-                   f"利用可能: {list(models.keys())}"
-        )
-
-    model = models[venue]
-
-    # 全馬の特徴量を行列化
-    X = np.array([horse_to_array(h) for h in data.horses])
-
+@app.post("/api/predict", response_model=CardResponse)
+def predict_race(data: CardInput):
+    """出馬表テキストを読み取り、各馬の3着以内確率を高い順に返す。"""
     try:
-        probs = model.predict(X)  # shape: (n_horses,)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"推論エラー: {str(e)}")
+        info, df, notes = predict_text(data.text, data.venue)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
 
-    # 相対スコアの計算（同レース内で最低0・最高100に正規化）
-    prob_min = probs.min()
-    prob_max = probs.max()
-    if prob_max > prob_min:
-        rank_scores = (probs - prob_min) / (prob_max - prob_min) * 100
-    else:
-        rank_scores = np.full_like(probs, 50.0)
-
-    predictions = [
-        HorsePrediction(
-            horse_index=i,
-            top3_probability=float(probs[i]),
-            rank_score=float(rank_scores[i])
-        )
-        for i in range(len(data.horses))
-    ]
-
-    return PredictionResponse(
-        venue=venue,
-        horse_count=len(data.horses),
-        predictions=predictions
+    low, high = df['score'].min(), df['score'].max()
+    return CardResponse(
+        venue=info['venue'],
+        date=info.get('date') or '',
+        race_number=info.get('race_number') or 0,
+        race_name=info.get('race_name') or '',
+        horse_count=len(df),
+        warnings=notes,
+        predictions=[
+            CardPrediction(
+                rank=i + 1, mark=r['mark'], horse_number=int(r['number']), horse_name=r['name'],
+                jockey=r['jockey_name'], top3_probability=float(r['score']),
+                rank_score=float((r['score'] - low) / (high - low) * 100) if high > low else 50.0,
+            )
+            for i, r in df.iterrows()
+        ],
     )
-
-
-@app.get("/api/predict/single")
-def predict_single(
-    venue: str,
-    wakuban: float, umaban: float, kinryo: float,
-    tansho: float = 0.0, ninki: float = 0.0, nenrei: float = 4.0,
-    seibetsu: float = 0.0, bataiju_base: float = 480.0, bataiju_zohen: float = 0.0,
-    prev_result: float = 0.0, prev_last3f: float = 0.0, prev_time_diff: float = 0.0,
-    prev_popularity: float = 0.0, prev_distance: float = 0.0, distance_change: float = 0.0,
-    interval_weeks: float = 4.0, prev_top3_flag: float = 0.0, jockey_win_rate_te: float = 0.1
-):
-    """1頭単体のシンプルな GET 推論エンドポイント（テスト用）"""
-    horse = HorseFeatures(
-        wakuban=wakuban, umaban=umaban, kinryo=kinryo, tansho=tansho, ninki=ninki,
-        nenrei=nenrei, seibetsu=seibetsu, bataiju_base=bataiju_base, bataiju_zohen=bataiju_zohen,
-        prev_result=prev_result, prev_last3f=prev_last3f, prev_time_diff=prev_time_diff,
-        prev_popularity=prev_popularity, prev_distance=prev_distance, distance_change=distance_change,
-        interval_weeks=interval_weeks, prev_top3_flag=prev_top3_flag, jockey_win_rate_te=jockey_win_rate_te
-    )
-    data = RaceInput(venue=venue, horses=[horse])
-    result = predict_race(data)
-    return result.predictions[0]
 
 
 @app.get("/health")
 def health_check():
-    return {
-        "status": "healthy",
-        "loaded_models": list(models.keys()),
-        "feature_count": len(FEATURE_ORDER),
-        "features": FEATURE_ORDER
-    }
+    _, meta = load_model()
+    return {"status": "healthy", "model": "jra_pooled", "trained_years": meta['years'],
+            "feature_count": len(meta['features'])}
 
 
 @app.get("/api/venues")
 def list_venues():
+    trained = set(load_model()[1]['venues'])
     return {
-        "supported": SUPPORTED_VENUES,
-        "loaded": list(models.keys()),
-        "not_loaded": [v for v in SUPPORTED_VENUES if v not in models]
+        "supported": list(ROMAN_VENUES),
+        "without_training_data": [r for r, jp in ROMAN_VENUES.items() if VENUE_CODES[jp] not in trained],
     }
 
 
@@ -403,4 +255,4 @@ def learn_v5(data: V5LearnInput):
 # =============================================================================
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000, reload=True)
+    uvicorn.run(app, host="0.0.0.0", port=8000)
