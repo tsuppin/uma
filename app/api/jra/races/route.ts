@@ -1,13 +1,8 @@
-import { NextRequest } from "next/server";
-import { fetchRaces } from "../../../lib/jraCard";
-import { meetingParams, respond } from "../../../lib/jraRoute";
+import * as source from "../../../lib/jraCard";
+import { cardHandlers } from "../../../lib/cardRoute";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
-// GET /api/jra/races?date=YYYY-MM-DD&venue=中山 → その開催のレース一覧
-export async function GET(req: NextRequest) {
-  return respond(async () => {
-    const { date, venue } = meetingParams(req);
-    return { races: await fetchRaces(date, venue) };
-  });
-}
+// JRA: GET /api/jra/races?date=YYYY-MM-DD&venue=競馬場
+export const GET = cardHandlers(source).races;

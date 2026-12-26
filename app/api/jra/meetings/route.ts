@@ -1,9 +1,8 @@
-import { fetchMeetings } from "../../../lib/jraCard";
-import { respond } from "../../../lib/jraRoute";
+import * as source from "../../../lib/jraCard";
+import { cardHandlers } from "../../../lib/cardRoute";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
-// GET /api/jra/meetings → 出馬表が公開中の開催一覧
-export async function GET() {
-  return respond(async () => ({ meetings: await fetchMeetings() }));
-}
+// JRA: GET /api/jra/meetings
+export const GET = cardHandlers(source).meetings;

@@ -9,25 +9,17 @@
 import * as cheerio from "cheerio";
 import iconv from "iconv-lite";
 import { Horse, PastRace, Race } from "../types";
+import { CardFetchError, Meeting, RaceCard, RaceSummary } from "./cardTypes";
 import { estimateStyle } from "./parser";
 
 const ENDPOINT = "https://www.jra.go.jp/JRADB/accessD.html";
 const TOP_CNAME = "pw01dli00/F3";
 const LIST_TTL_MS = 5 * 60 * 1000;
 
-export const JRA_VENUES: Record<string, string> = {
+const JRA_VENUES: Record<string, string> = {
   "01": "札幌", "02": "函館", "03": "福島", "04": "新潟", "05": "東京",
   "06": "中山", "07": "中京", "08": "京都", "09": "阪神", "10": "小倉",
 };
-
-export interface JraMeeting { date: string; venue: string; label: string }
-export interface JraRaceSummary { raceNumber: number; name: string; startTime: string }
-export type JraCard = Omit<Race, "id" | "condition"> & { scratched: string[]; weightReady: boolean };
-
-/** 画面にそのまま出せるメッセージを持つエラー */
-export class JraFetchError extends Error {
-  constructor(message: string, readonly status = 502) { super(message); }
-}
 
 interface Cname { cname: string; date: string; venue: string; kai: number; day: number; race: number }
 
@@ -68,12 +60,12 @@ async function fetchPage(cname: string, method: "GET" | "POST"): Promise<string>
       signal: AbortSignal.timeout(15000),
     });
   } catch {
-    throw new JraFetchError("JRA公式サイトに接続できませんでした。通信状況を確認してください。");
+    throw new CardFetchError("JRA公式サイトに接続できませんでした。通信状況を確認してください。");
   }
-  if (!res.ok) throw new JraFetchError(`JRA公式サイトから取得できませんでした（HTTP ${res.status}）。`);
+  if (!res.ok) throw new CardFetchError(`JRA公式サイトから取得できませんでした（HTTP ${res.status}）。`);
   const html = iconv.decode(Buffer.from(await res.arrayBuffer()), "cp932");
   if (html.includes("パラメータエラー")) {
-    throw new JraFetchError("JRA公式サイトのリンクが無効になっています。もう一度お試しください。");
+    throw new CardFetchError("JRA公式サイトのリンクが無効になっています。もう一度お試しください。");
   }
   return html;
 }
@@ -93,39 +85,39 @@ async function getMeetings(): Promise<Cname[]> {
   const meetings = extractCnames(await fetchListPage(TOP_CNAME), "drl");
   if (meetings.length === 0) {
     cache.delete(TOP_CNAME);
-    throw new JraFetchError("公開中のJRA出馬表が見つかりませんでした。", 404);
+    throw new CardFetchError("公開中のJRA出馬表が見つかりませんでした。", 404);
   }
   return meetings.sort((a, b) => a.date.localeCompare(b.date) || a.venue.localeCompare(b.venue));
 }
 
 async function getRaceList(date: string, venue: string) {
   const meeting = (await getMeetings()).find(m => m.date === date && m.venue === venue);
-  if (!meeting) throw new JraFetchError(`${date} ${venue}の出馬表は、JRA公式サイトで公開されていません。`, 404);
+  if (!meeting) throw new CardFetchError(`${date} ${venue}の出馬表は、JRA公式サイトで公開されていません。`, 404);
   const html = await fetchListPage(meeting.cname);
   const links = extractCnames(html, "dde").filter(c => c.date === date && c.venue === venue);
   if (links.length === 0) {
     cache.delete(meeting.cname);
-    throw new JraFetchError(`${date} ${venue}のレース一覧を読み取れませんでした。`);
+    throw new CardFetchError(`${date} ${venue}のレース一覧を読み取れませんでした。`);
   }
   return { html, links };
 }
 
-export async function fetchMeetings(): Promise<JraMeeting[]> {
+export async function fetchMeetings(): Promise<Meeting[]> {
   return (await getMeetings()).map(m => ({ date: m.date, venue: m.venue, label: `${m.kai}回${m.venue}${m.day}日` }));
 }
 
-export async function fetchRaces(date: string, venue: string): Promise<JraRaceSummary[]> {
+export async function fetchRaces(date: string, venue: string): Promise<RaceSummary[]> {
   const { html, links } = await getRaceList(date, venue);
   return parseRaceList(html, links);
 }
 
-export async function fetchCard(date: string, venue: string, raceNumber: number): Promise<JraCard> {
+export async function fetchCard(date: string, venue: string, raceNumber: number): Promise<RaceCard> {
   const { links } = await getRaceList(date, venue);
   const link = links.find(l => l.race === raceNumber);
-  if (!link) throw new JraFetchError(`${venue}${raceNumber}Rの出馬表が見つかりませんでした。`, 404);
+  if (!link) throw new CardFetchError(`${venue}${raceNumber}Rの出馬表が見つかりませんでした。`, 404);
   const card = parseCard(await fetchPage(link.cname, "GET"));
   if (card.date !== date || card.venue !== venue || card.raceNumber !== raceNumber) {
-    throw new JraFetchError("指定と違うレースの出馬表が返ってきたため、取り込みを中止しました。");
+    throw new CardFetchError("指定と違うレースの出馬表が返ってきたため、取り込みを中止しました。");
   }
   return { ...card, sourceUrl: `${ENDPOINT}?CNAME=${link.cname}` };
 }
@@ -137,9 +129,9 @@ const num = (s: string) => { const m = s.replace(/,/g, "").match(/\d+(?:\.\d+)?/
 const stripMark = (s: string) => clean(s).replace(/^[▲△☆◇★]/, "").trim();
 const toTime = (s: string) => { const m = s.match(/(\d{1,2})時(\d{2})分/); return m ? `${m[1].padStart(2, "0")}:${m[2]}` : ""; };
 
-function parseRaceList(html: string, links: Cname[]): JraRaceSummary[] {
+function parseRaceList(html: string, links: Cname[]): RaceSummary[] {
   const $ = cheerio.load(html);
-  const info = new Map<number, JraRaceSummary>();
+  const info = new Map<number, RaceSummary>();
   $("tr").each((_, el) => {
     const row = $(el);
     const race = extractCnames($.html(row), "dde")[0]?.race;
@@ -194,7 +186,7 @@ function parsePast($: cheerio.CheerioAPI, el: Parameters<cheerio.CheerioAPI>[0])
   };
 }
 
-export function parseCard(html: string): JraCard {
+export function parseCard(html: string): RaceCard {
   const $ = cheerio.load(html);
   const header = $(".race_header").first();
   const h = (sel: string) => clean(header.find(sel).first().text());
@@ -203,7 +195,7 @@ export function parseCard(html: string): JraCard {
   const raceNumber = num(header.find(".race_number img").attr("alt") || h(".race_number"));
   const course = h(".cell.course").match(/([\d,]+)\s*メートル\s*(.*)$/);
   if (!when || !raceNumber || !course) {
-    throw new JraFetchError("出馬表の形式を読み取れませんでした。JRA公式サイトの表示が変わった可能性があります。");
+    throw new CardFetchError("出馬表の形式を読み取れませんでした。JRA公式サイトの表示が変わった可能性があります。");
   }
 
   const horses: Horse[] = [];
@@ -265,8 +257,8 @@ export function parseCard(html: string): JraCard {
     });
   });
 
-  if (undrawn > 0) throw new JraFetchError("枠順がまだ確定していません。確定後にもう一度お試しください。", 409);
-  if (horses.length === 0) throw new JraFetchError("出走馬を読み取れませんでした。JRA公式サイトの表示が変わった可能性があります。");
+  if (undrawn > 0) throw new CardFetchError("枠順がまだ確定していません。確定後にもう一度お試しください。", 409);
+  if (horses.length === 0) throw new CardFetchError("出走馬を読み取れませんでした。JRA公式サイトの表示が変わった可能性があります。");
 
   const title = header.find(".race_name").first();
   const grade = title.find("img").attr("alt");

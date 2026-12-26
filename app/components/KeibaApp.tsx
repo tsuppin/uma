@@ -11,9 +11,8 @@ import {
   defaultState
 } from "../lib/storage";
 import { calculateTsuchiyaScore, generateFormation, generateLearningPatch, generateAILearningPatch, sortPredictions } from "../lib/engine";
-import { canRefresh, getCard, mergeCard, newRaceFromCard } from "../lib/jraClient";
-import type { JraCard } from "../lib/jraCard";
-import JraAutoPanel from "./JraAutoPanel";
+import { canRefresh, describeCard, getCard, mergeCard, newRaceFromCard } from "../lib/cardClient";
+import AutoPredictPanel from "./AutoPredictPanel";
 import RaceForm from "./RaceForm";
 import RaceCard from "./RaceCard";
 import PredictionView from "./PredictionView";
@@ -120,15 +119,7 @@ export default function KeibaApp() {
     return updateRace(withRace, { ...race, predictions: sorted, formation } as Race & { formation: unknown });
   };
 
-  const describeCard = (card: JraCard) => {
-    const notes: string[] = [];
-    if (card.scratched.length > 0) notes.push(`取消・除外: ${card.scratched.join("、")}`);
-    const noOdds = card.horses.filter(h => !h.odds).length;
-    if (noOdds > 0) notes.push(noOdds === card.horses.length ? "オッズは未発表です" : `${noOdds}頭のオッズがありません`);
-    return [`✅ JRA公式の出馬表を取り込みました（${card.horses.length}頭）`, ...notes].join(" / ");
-  };
-
-  // 予想ボタン: JRAのレースは最新の出馬表を取り込んでから予想する
+  // 予想ボタン: 取り込めるレースは最新の出馬表を取り込んでから予想する
   const handleRunPrediction = async (race: Race) => {
     setIsProcessing(true);
     setNotice(null);
@@ -165,7 +156,7 @@ export default function KeibaApp() {
     setNotice(null);
     try {
       const card = await getCard(date, venue, raceNumber);
-      const race = existing ? { ...mergeCard(existing, card), condition } : newRaceFromCard(card, condition);
+      const race = existing ? { ...mergeCard(existing, card), condition: card.condition ?? condition } : newRaceFromCard(card, condition);
       setState(predictAndSave(state, race));
       setNotice(describeCard(card));
       setSelectedRaceId(race.id);
@@ -364,7 +355,7 @@ export default function KeibaApp() {
         )}
         {view === "new_race" && (
           <>
-          <JraAutoPanel busy={isProcessing} onPredict={handleAutoPredict} />
+          <AutoPredictPanel busy={isProcessing} onPredict={handleAutoPredict} />
           <RaceForm onSubmit={handleNewRace} onSubmitResult={handleNewResult} onCancel={() => setView("dashboard")} />
           </>
         )}
@@ -508,7 +499,7 @@ function Dashboard({ state, onSelectRace, onNewRace, onDeleteRace }: { state: Ap
         <div className="empty-state">
           <div className="empty-state-icon">🛰️</div>
           <div className="empty-state-title">まだレースが登録されていません</div>
-          <div className="empty-state-desc">JRAはレースを選ぶだけで、出馬表を取り込んで予想できます</div>
+          <div className="empty-state-desc">レースを選ぶだけで、出馬表を取り込んで予想できます</div>
           <button className="btn btn-primary" onClick={onNewRace}>🏇 最初のレースを予想する</button>
         </div>
       )}
