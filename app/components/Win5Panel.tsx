@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AppState } from "../types";
+import { AppState, Win5Bet } from "../types";
 import { getWin5Days } from "../lib/cardClient";
 import { Win5Day } from "../lib/cardTypes";
 import { dateLabel, message, Retry } from "./AutoPredictPanel";
@@ -62,6 +62,41 @@ function Win5Auto({ busy, onRun }: { busy: boolean; onRun: (day: Win5Day) => voi
         </>
       )}
     </section>
+  );
+}
+
+/** 過去のWIN5の買い目と結果 */
+function Win5History({ state, bets }: { state: AppState; bets: Win5Bet[] }) {
+  if (bets.length === 0) return null;
+  return (
+    <div className="card">
+      <div className="card-header"><div className="card-title">📋 WIN5の結果</div></div>
+      <div className="flex flex-col gap-12">
+        {bets.map(bet => {
+          const legs = bet.raceIds.map(id => {
+            const race = state.races.find(r => r.id === id);
+            return { race, winners: race?.result?.result.filter(r => r.rank === 1).map(r => r.horseNumber) ?? [] };
+          });
+          const done = legs.filter(l => l.winners.length > 0).length;
+          const scores = bet.tickets.map(t => t.numbers.filter((n, i) => legs[i].winners.includes(n)).length);
+          const best = Math.max(...scores);
+          return (
+            <div key={bet.date} className="bg-surface rounded-8 p-14 border">
+              <div className="fw-700 mb-8">
+                {dateLabel(bet.date)}{" "}
+                {best === 5 ? <span className="text-gold">🎉 的中</span> : done === 5 ? `不的中（最高 ${best}/5）` : `結果待ち（${done}/5レース確定）`}
+              </div>
+              {legs.map(({ race, winners }, i) => (
+                <div key={bet.raceIds[i]} className="fs-sm">
+                  {race ? `${race.venue}${race.raceNumber}R` : "削除済みのレース"}: 買い目 {[...new Set(bet.tickets.map(t => t.numbers[i]))].join("・")}番
+                  {" / "}{winners.length > 0 ? `1着 ${winners.join("・")}番 ${bet.tickets.some(t => winners.includes(t.numbers[i])) ? "⭕" : "❌"}` : "結果待ち"}
+                </div>
+              ))}
+            </div>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
@@ -160,6 +195,8 @@ export default function Win5Panel({ state, busy, onLoad }: { state: AppState; bu
           )}
         </div>
       )}
+
+      <Win5History state={state} bets={[...(state.win5Bets ?? [])].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5)} />
 
       <div className="card">
         <div className="card-header">

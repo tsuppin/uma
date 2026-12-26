@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { CardFetchError, JRA_TRACKS, Meeting, NAR_TRACKS, RaceCard, RaceSummary } from "./cardTypes";
+import { CardFetchError, FetchedResult, JRA_TRACKS, Meeting, NAR_TRACKS, RaceCard, RaceSummary } from "./cardTypes";
 
 interface Source {
   fetchMeetings(): Promise<Meeting[]>;
@@ -27,6 +27,19 @@ function meetingParams(req: NextRequest): { date: string; venue: string } {
   return { date, venue };
 }
 
+function raceParam(req: NextRequest): number {
+  const race = Number(req.nextUrl.searchParams.get("race"));
+  if (!Number.isInteger(race) || race < 1 || race > 12) throw new CardFetchError("レース番号の指定が正しくありません。", 400);
+  return race;
+}
+
+/** 結果API */
+export const resultHandler = (fetchResult: (date: string, venue: string, race: number) => Promise<FetchedResult | null>) =>
+  (req: NextRequest) => respond(async () => {
+    const { date, venue } = meetingParams(req);
+    return { result: await fetchResult(date, venue, raceParam(req)) };
+  });
+
 /** 取り込みAPI（開催一覧・レース一覧・出馬表） */
 export function cardHandlers(source: Source) {
   return {
@@ -37,9 +50,7 @@ export function cardHandlers(source: Source) {
     }),
     card: (req: NextRequest) => respond(async () => {
       const { date, venue } = meetingParams(req);
-      const race = Number(req.nextUrl.searchParams.get("race"));
-      if (!Number.isInteger(race) || race < 1 || race > 12) throw new CardFetchError("レース番号の指定が正しくありません。", 400);
-      return { card: await source.fetchCard(date, venue, race) };
+      return { card: await source.fetchCard(date, venue, raceParam(req)) };
     }),
   };
 }

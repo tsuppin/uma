@@ -12,8 +12,9 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { strFromU8, unzipSync } from "fflate";
 import { unstable_cache } from "next/cache";
 import { Horse, PastRace, Race } from "../types";
-import { CardFetchError, Meeting, NAR_TRACKS, RaceCard, RaceSummary, todayJst } from "./cardTypes";
+import { CardFetchError, FetchedResult, Meeting, NAR_TRACKS, RaceCard, RaceSummary, todayJst } from "./cardTypes";
 import { estimateStyle } from "./parser";
+import { checkedLaps } from "./resultUtils";
 
 const BASE = "https://www.keiba.go.jp/KeibaWeb/DataDownload";
 const DAILY_MS = 2 * 60 * 1000;
@@ -78,17 +79,17 @@ async function download(kind: "Race" | "Odds", query: string): Promise<Uint8Arra
 const pack = (v: unknown) => gzipSync(JSON.stringify(v)).toString("base64");
 const unpack = <T>(s: string) => JSON.parse(gunzipSync(Buffer.from(s, "base64")).toString("utf8")) as T;
 
-interface Daily { at: number; racelist: Row[]; horselist: Row[]; odds: Row[] }
+interface Daily { at: number; racelist: Row[]; horselist: Row[]; payback: Row[]; odds: Row[] }
 
 /** 当日ファイル。まだ発売前などでオッズだけ取れないときは、オッズなしで続ける */
 async function downloadDaily(): Promise<string> {
   const at = Date.now();
   const [race, odds] = await Promise.all([
-    download("Race", "type=daily").then(z => readTables(z, ["racelist", "horselist"])),
+    download("Race", "type=daily").then(z => readTables(z, ["racelist", "horselist", "payback"])),
     download("Odds", "type=daily").then(z => readTables(z, ["odds"]).odds.filter(r => r["賭式"] === "単勝"))
       .catch(e => { console.warn("[地方オッズ]", e instanceof Error ? e.message : e); return [] as Row[]; }),
   ]);
-  return pack({ at, racelist: race.racelist, horselist: race.horselist, odds } satisfies Daily);
+  return pack({ at, racelist: race.racelist, horselist: race.horselist, payback: race.payback, odds } satisfies Daily);
 }
 
 let daily: Daily | null = null;
@@ -102,7 +103,7 @@ async function getDaily(): Promise<Daily> {
   dailyPending ??= (async () => {
     try {
       const slot = String(Math.floor(Date.now() / DAILY_MS));
-      const packed = await unstable_cache(downloadDaily, ["nar-daily", slot], { revalidate: 600 })();
+      const packed = await unstable_cache(downloadDaily, ["nar-daily2", slot], { revalidate: 600 })();
       daily = unpack<Daily>(packed);
       dailyFailure = null;
       return daily;
@@ -208,22 +209,106 @@ export function buildPastRaces(racelist: Row[], horselist: Row[]): PastByHorse {
   return out;
 }
 
-async function downloadMonth(year: number, month: number): Promise<string> {
-  const t = readTables(await download("Race", `type=monthly&k_year=${year}&k_month=${month}`), ["racelist", "horselist"]);
-  return pack(buildPastRaces(t.racelist, t.horselist));
+// ---------- 結果 ----------
+
+const PAYBACK_COLUMNS = 54;
+
+/** 払戻金の行（同着のレースは複数行）を券種ごとにまとめる。列の並びは公式説明書のとおり */
+export function buildRefunds(rows: Row[]): FetchedResult["refunds"] {
+  const out = {
+    win: [], place: [], bracketQuinella: [], quinella: [], exacta: [], wide: [], trio: [], trifecta: [],
+  } as Required<FetchedResult["refunds"]>;
+  for (const row of rows) {
+    const heads = Object.keys(row).map(h => h.normalize("NFKC")), v = Object.values(row);
+    if (heads.length !== PAYBACK_COLUMNS || !heads[4].startsWith("単勝") || !heads[24].startsWith("馬複") || !heads[44].startsWith("3連複") || !heads[49].startsWith("3連単")) {
+      throw new CardFetchError("地方競馬の払戻金データの形式が変わったため、結果を読み取れませんでした。");
+    }
+    // at: 組番の開始位置、size: 頭数。そのあとに払戻金・人気が続く
+    const read = <T>(list: T[], at: number, size: number, name: string, mark: string) => {
+      const numbers = v.slice(at, at + size).map(num), payout = num(v[at + size]);
+      const combo = numbers.join(mark);
+      if (payout <= 0 || numbers.some(n => n <= 0) || list.some(x => (x as Record<string, unknown>)[name] === combo)) return;
+      list.push({ [name]: combo, payout, popularity: num(v[at + size + 1]) } as T);
+    };
+    read(out.win, 4, 1, "horse", "");
+    for (const at of [7, 10, 13]) read(out.place, at, 1, "horse", "");
+    read(out.bracketQuinella, 16, 2, "bracket", "-");
+    read(out.quinella, 24, 2, "combination", "-");
+    read(out.exacta, 28, 2, "combination", "→");
+    for (const at of [32, 36, 40]) read(out.wide, at, 2, "combination", "-");
+    read(out.trio, 44, 3, "combination", "-");
+    read(out.trifecta, 49, 3, "combination", "→");
+  }
+  return out;
 }
 
-const months = new Map<string, Promise<PastByHorse>>();
+/** 着順と払戻金の両方が出ていなければ null */
+export function buildResult(race: Row, entries: Row[], payback: Row[]): FetchedResult | null {
+  const finished = entries.filter(h => /^\d+$/.test(h["着順"] || "")).sort((a, b) => num(a["着順"]) - num(b["着順"]) || num(a["馬番"]) - num(b["馬番"]));
+  const refunds = buildRefunds(payback);
+  if (num(finished[0]?.["着順"]) !== 1 || !refunds.win?.length) return null;
+  const orders = Array.from({ length: 8 }, (_, i) => ({ name: race[`コーナー名称${i + 1}`] || "", order: race[`コーナー通過順${i + 1}`] })).filter(c => c.order);
+  const corners = orders.map(c => cornerPositions(c.order));
+  const winTime = formatTime(toSeconds(finished[0]["タイム"]));
+  const laps = Array.from({ length: 15 }, (_, i) => race[`ハロンタイム${i + 1}`]).filter(Boolean).map(s => toSeconds(s).toFixed(1));
+  return {
+    result: finished.map(h => ({
+      rank: num(h["着順"]), horseNumber: num(h["馬番"]), horseName: h["馬名"],
+      time: formatTime(toSeconds(h["タイム"])), margin: h["着差"] || undefined,
+      odds: 0, popularity: num(h["人気"]) || undefined,
+      jockey: jockeyName(h["騎手名"]), jockeyWeight: num(h["負担重量"]) || undefined, trainer: h["調教師"],
+      belonging: h["調教師所属"] || undefined, last3f: h["上がり3F"] || undefined,
+      passing: corners.map(c => c.get(num(h["馬番"]))).filter(Boolean).join("-") || undefined,
+      weight: num(h["馬体重"]) || undefined, weightChange: num((h["馬体重増減"] || "").normalize("NFKC").replace(/[+±]/g, "")),
+      prize: num(race[`${h["着順"]}着賞金(円)`] || race[`${h["着順"]}着賞金（円）`]) / 10000,
+    })),
+    refunds,
+    cornerPassings: orders.length ? orders.map((c, i) => `${c.name || `${i + 1}つ目`}: ${c.order}`) : undefined,
+    ...checkedLaps(laps, winTime),
+  };
+}
 
-function getMonth(year: number, month: number, isCurrent: boolean): Promise<PastByHorse> {
+const RESULT_DAYS = 14; // 月次ファイルから残す結果の日数（容量を抑えるため）
+
+interface Month { past: PastByHorse; results: Record<string, FetchedResult> }
+
+/** 月次ファイルは1日1回しか取れないので、過去走と結果を1回の取得で両方作る */
+export function buildMonth(racelist: Row[], horselist: Row[], payback: Row[]): Month {
+  const byKey = (rows: Row[]) => {
+    const map = new Map<string, Row[]>();
+    for (const r of rows) { const k = raceKey(r); if (map.has(k)) map.get(k)!.push(r); else map.set(k, [r]); }
+    return map;
+  };
+  const horses = byKey(horselist), paid = byKey(payback);
+  const days = [...new Set(payback.map(r => r["競走年月日"]))].sort().slice(-RESULT_DAYS);
+  const results: Month["results"] = {};
+  for (const race of racelist) {
+    const key = raceKey(race);
+    if (!days.includes(race["競走年月日"]) || !NAR_TRACKS.includes(race["競馬場"])) continue;
+    try {
+      const r = buildResult(race, horses.get(key) ?? [], paid.get(key) ?? []);
+      if (r) results[key] = r;
+    } catch (e) { console.warn("[地方の結果]", key, e instanceof Error ? e.message : e); } // 過去走は使えるので続ける
+  }
+  return { past: buildPastRaces(racelist, horselist), results };
+}
+
+async function downloadMonth(year: number, month: number): Promise<string> {
+  const t = readTables(await download("Race", `type=monthly&k_year=${year}&k_month=${month}`), ["racelist", "horselist", "payback"]);
+  return pack(buildMonth(t.racelist, t.horselist, t.payback));
+}
+
+const months = new Map<string, Promise<Month>>();
+
+function getMonth(year: number, month: number, isCurrent: boolean): Promise<Month> {
   // 今月分は毎日午前2時ごろ更新されるので、3時を区切りに1日1回。過ぎた月は月1回だけ取り直す
   const stamp = new Date(Date.now() + 6 * 3600 * 1000).toISOString().slice(0, isCurrent ? 10 : 7);
   const key = `${year}-${month}@${stamp}`;
   let job = months.get(key);
   if (!job) {
     for (const k of months.keys()) if (k.startsWith(`${year}-${month}@`)) months.delete(k);
-    job = unstable_cache(() => downloadMonth(year, month), ["nar-month", key], { revalidate: (isCurrent ? 1 : 31) * 86400 })()
-      .then(s => unpack<PastByHorse>(s));
+    job = unstable_cache(() => downloadMonth(year, month), ["nar-month2", key], { revalidate: (isCurrent ? 1 : 31) * 86400 })()
+      .then(s => unpack<Month>(s));
     job.catch(() => months.delete(key));
     months.set(key, job);
   }
@@ -236,7 +321,7 @@ async function getPastRaces(date: string): Promise<{ find: (horse: string) => Pa
     const d = new Date(Date.UTC(y, m - 1 - i, 1));
     return getMonth(d.getUTCFullYear(), d.getUTCMonth() + 1, i === 0);
   }));
-  const loaded = results.flatMap(r => (r.status === "fulfilled" ? [r.value] : []));
+  const loaded = results.flatMap(r => (r.status === "fulfilled" ? [r.value.past] : []));
   return {
     complete: loaded.length === HISTORY_MONTHS,
     find: horse => loaded.flatMap(p => p[horse] || []).filter(p => p.date < date)
@@ -349,4 +434,18 @@ export async function fetchCard(date: string, venue: string, raceNumber: number)
   const past = await getPastRaces(date);
   const card = buildCard(race, data.horselist.filter(h => raceKey(h) === key), data.odds.filter(o => raceKey(o) === key), past.find);
   return { ...card, pastIncomplete: !past.complete };
+}
+
+/** レース結果。まだ確定していなければ null。前日以前は、毎日午前3時ごろまでに更新される月次ファイルから読む */
+export async function fetchResult(date: string, venue: string, raceNumber: number): Promise<FetchedResult | null> {
+  if (date === todayJst()) {
+    const { data, races } = await racesAt(date, venue);
+    const race = races.find(r => num(r["レース番号"]) === raceNumber);
+    if (!race) throw new CardFetchError(`${venue}${raceNumber}Rが見つかりませんでした。`, 404);
+    const key = raceKey(race);
+    return buildResult(race, data.horselist.filter(h => raceKey(h) === key), data.payback.filter(p => raceKey(p) === key));
+  }
+  const [y, m] = date.split("-").map(Number);
+  const month = await getMonth(y, m, date.slice(0, 7) === todayJst().slice(0, 7));
+  return month.results[`${venue}|${date.replace(/-/g, "")}|${raceNumber}`] ?? null;
 }

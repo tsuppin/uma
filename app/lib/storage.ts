@@ -126,6 +126,8 @@ export function addResult(state: AppState, result: RaceResult): AppState {
     const isHitViaTickets = res.hitTickets && res.hitTickets.length > 0;
     return isHitViaHits || isHitViaTickets;
   });
+  // 購入額。手入力の結果は従来どおり 13点 × 100円 とみなす
+  const totalInvested = completedRaces.reduce((sum, r) => sum + (r.result?.invested ?? 1300), 0);
   const totalReturn = completedRaces.reduce((sum, r) => sum + (r.result?.profit || 0), 0);
 
   const newState = {
@@ -135,9 +137,9 @@ export function addResult(state: AppState, result: RaceResult): AppState {
       totalRaces: completedRaces.length,
       hitCount: hitRaces.length,
       hitRate: completedRaces.length > 0 ? hitRaces.length / completedRaces.length : 0,
-      totalInvested: completedRaces.length * 1300, // 13点 × 100円
+      totalInvested,
       totalReturn,
-      roi: completedRaces.length > 0 ? (totalReturn - completedRaces.length * 1300) / (completedRaces.length * 1300) : 0,
+      roi: totalInvested > 0 ? (totalReturn - totalInvested) / totalInvested : 0,
     },
     masterData: race ? updateMasterDataWithResult(state.masterData, result, race) : state.masterData
   };

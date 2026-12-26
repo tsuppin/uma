@@ -24,7 +24,7 @@ const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 let refusal: { at: number; error: CardFetchError } | null = null;
 
-async function read(path: string): Promise<string> {
+export async function read(path: string): Promise<string> {
   if (refusal && Date.now() - refusal.at < PAUSE_AFTER_REFUSAL_MS) throw refusal.error;
   let res: Response;
   try {
@@ -120,7 +120,7 @@ export async function fetchMeetings(): Promise<Meeting[]> {
   return collect([saturday, addDays(saturday, 1)]);
 }
 
-async function racesAt(date: string, venue: string): Promise<Listed[]> {
+export async function racesAt(date: string, venue: string): Promise<Listed[]> {
   const list = (await getList(date)).filter(r => r.venue === venue);
   if (list.length === 0) throw new CardFetchError(`${date} ${venue}の出馬表は、まだ公開されていません。`, 404);
   return list;

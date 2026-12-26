@@ -1,5 +1,5 @@
 // 出馬表の取り込み（JRA・地方）で共通の型
-import { Race } from "../types";
+import { Race, RaceResult } from "../types";
 
 export interface Meeting { date: string; venue: string; label: string }
 export interface RaceSummary { raceNumber: number; name: string; startTime: string }
@@ -11,6 +11,11 @@ export type RaceCard = Omit<Race, "id" | "condition"> & {
   condition?: Race["condition"]; // 公式データに馬場状態があるとき（地方）だけ入る
   scratched: string[];           // 取消・除外の馬名
   weightReady: boolean;          // 全馬の当日馬体重が載っているか
+};
+
+/** 取り込んだレース結果。払戻金まで出たものだけを扱う */
+export type FetchedResult = Pick<RaceResult, "result" | "lapTimes" | "last3fTime" | "last4fTime" | "cornerPassings"> & {
+  refunds: NonNullable<RaceResult["refunds"]>;
 };
 
 /** 画面にそのまま出せるメッセージを持つエラー */

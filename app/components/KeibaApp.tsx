@@ -1,19 +1,22 @@
 "use client";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { AppState, Race, RaceResult } from "../types";
 import {
   loadStateFromServer,
   addRace,
   updateRace,
   addResult,
-  addLearningPatch,
   deleteRace,
-  defaultState
+  defaultState,
+  saveState
 } from "../lib/storage";
-import { generateFormation, generateLearningPatch, generateAILearningPatch, sortPredictions } from "../lib/engine";
+import { generateFormation, generateAILearningPatch } from "../lib/engine";
 import { predictRace } from "../lib/predict";
+import { registerResult } from "../lib/settle";
+import { win5Tickets } from "../lib/win5Tickets";
 import { canRefresh, describeCard, getCard, mergeCard, newRaceFromCard } from "../lib/cardClient";
 import type { RaceCard as FetchedCard, Win5Day } from "../lib/cardTypes";
+import { AutoResultStatus, isDue, useAutoResults } from "./useAutoResults";
 import AutoPredictPanel from "./AutoPredictPanel";
 import RaceForm from "./RaceForm";
 import RaceCard from "./RaceCard";
@@ -67,6 +70,14 @@ export default function KeibaApp() {
     window.addEventListener('storage-save-error', handleStorageError);
     return () => window.removeEventListener('storage-save-error', handleStorageError);
   }, [handleStorageError]);
+
+  // 結果の自動取得。届いた時点の最新の状態に登録する
+  const latest = useRef(state);
+  useEffect(() => { latest.current = state; }, [state]);
+  const auto = useAutoResults(state, isLoaded && !loadError, isProcessing, (race, result, patch) => {
+    latest.current = registerResult(latest.current, race, result, patch);
+    setState(latest.current);
+  });
 
   // ロード中
   if (!isLoaded) {
@@ -179,6 +190,15 @@ export default function KeibaApp() {
           problems.push(`${label}: ${e instanceof Error ? e.message : e}${saved ? "（登録済みの出馬表を使いました）" : ""}`);
         }
       }
+      // 締切前に出した買い目だけを残す（発走後に出し直した買い目で的中を判定しないため）
+      const first = day.races[0]?.startTime;
+      const open = first && Date.now() < Date.parse(`${day.date}T${first}:00+09:00`) - 5 * 60 * 1000;
+      const races = raceIds.flatMap(id => next.races.find(r => r.id === id) ?? []);
+      const tickets = open && races.length === 5 ? win5Tickets(races) : [];
+      if (tickets.length > 0) {
+        next = { ...next, win5Bets: [...(next.win5Bets ?? []).filter(b => b.date !== day.date), { date: day.date, raceIds, tickets }] };
+        saveState(next);
+      }
       setState(next);
       return { raceIds, problems };
     } finally {
@@ -216,56 +236,7 @@ export default function KeibaApp() {
       // APIを通じてAIによる自動学習・反省を実行
       const patch = await generateAILearningPatch(race, predictions, result);
 
-      let newState = addResult(state, result);
-      if (patch) {
-        newState = addLearningPatch(newState, patch);
-      }
-
-      // ==========================================
-      // タグ別バックテスト集計（NEW）
-      // 1着馬のタグを「win」、3着以内ならtop3としてカウント
-      // ==========================================
-      const topHorseNums = result.result.filter(r => r.rank <= 3).map(r => r.horseNumber);
-      const winHorseNum = result.result.find(r => r.rank === 1)?.horseNumber;
-      // スコア1位（◎本命）の予測を取得
-      const sortedPreds = sortPredictions(predictions);
-      const topPred = sortedPreds[0];
-      const topPredTags = topPred?.tags || topPred?.aptitudeTags || [];
-
-      if (topPredTags.length > 0) {
-        const isTop3 = topHorseNums.includes(topPred.horseNumber);
-        const isWin = topPred.horseNumber === winHorseNum;
-        const raceVenue = race.venue || race.trackName || "不明";
-
-        const prevTagStats: import("../types").TagStats[] = newState.tagStats || [];
-        const updatedTagStats = [...prevTagStats];
-
-        for (const tag of topPredTags) {
-          // 同じタグでも競馬場別に別エントリとして集計
-          const existing = updatedTagStats.find(t => t.tag === tag && t.venue === raceVenue);
-          if (existing) {
-            existing.fired += 1;
-            if (isWin) existing.win += 1;
-            if (isTop3) existing.top3 += 1;
-            existing.hitRate = existing.top3 / existing.fired;
-            existing.winRate = existing.win / existing.fired;
-          } else {
-            updatedTagStats.push({
-              tag,
-              venue: raceVenue,
-              fired: 1,
-              win: isWin ? 1 : 0,
-              top3: isTop3 ? 1 : 0,
-              hitRate: isTop3 ? 1 : 0,
-              winRate: isWin ? 1 : 0,
-            });
-          }
-        }
-
-        newState = { ...newState, tagStats: updatedTagStats };
-      }
-
-      setState(newState);
+      setState(registerResult(state, race, result, patch));
     } catch (e) {
       console.error("AI Reflection failed:", e);
       // AI反省に失敗した場合は結果の登録だけ行う
@@ -388,7 +359,7 @@ export default function KeibaApp() {
         )}
 
         {view === "dashboard" && (
-          <Dashboard state={state} onSelectRace={(id) => { setNotice(null); setSelectedRaceId(id); setView("prediction"); }} onNewRace={() => setView("new_race")} onDeleteRace={handleDeleteRace} />
+          <Dashboard state={state} auto={auto.status} onFetchResults={() => void auto.run(true)} onSelectRace={(id) => { setNotice(null); setSelectedRaceId(id); setView("prediction"); }} onNewRace={() => setView("new_race")} onDeleteRace={handleDeleteRace} />
         )}
         {view === "new_race" && (
           <>
@@ -441,7 +412,29 @@ export default function KeibaApp() {
   );
 }
 
-function Dashboard({ state, onSelectRace, onNewRace, onDeleteRace }: { state: AppState; onSelectRace: (id: string) => void; onNewRace: () => void; onDeleteRace: (id: string) => void }) {
+/** 結果の自動取得の状況 */
+function AutoResultBar({ status, due, onRun }: { status: AutoResultStatus; due: number; onRun: () => void }) {
+  const { running, registered, problems } = status;
+  if (!running && due === 0 && registered.length === 0 && problems.length === 0) return null;
+  const hits = registered.filter(r => r.hit).length;
+  return (
+    <div className={`alert ${problems.length > 0 ? "alert-warning" : "alert-info"} mb-16`} role="status" style={{ display: "block" }}>
+      {registered.length > 0 && (
+        <div>✅ {registered.length}レースの結果を自動登録しました（的中 {hits}）: {registered.map(r => `${r.label}${r.hit ? "🎉" : ""}`).join("、")}</div>
+      )}
+      {running && <div>🔄 レース結果を確認しています…</div>}
+      {!running && due > 0 && (
+        <div>
+          ⏳ 結果待ち {due}レース（5分ごとに自動で確認します）
+          <button type="button" className="btn btn-secondary btn-sm ml-8" onClick={onRun}>今すぐ確認</button>
+        </div>
+      )}
+      {problems.map(p => <div key={p} className="fs-sm">⚠️ {p}</div>)}
+    </div>
+  );
+}
+
+function Dashboard({ state, auto, onFetchResults, onSelectRace, onNewRace, onDeleteRace }: { state: AppState; auto: AutoResultStatus; onFetchResults: () => void; onSelectRace: (id: string) => void; onNewRace: () => void; onDeleteRace: (id: string) => void }) {
   const { stats } = state;
   const pending = state.races.filter(r => !r.result);
   const allCompleted = state.races.filter(r => r.result);
@@ -466,6 +459,8 @@ function Dashboard({ state, onSelectRace, onNewRace, onDeleteRace }: { state: Ap
           <button className="btn btn-primary" onClick={onNewRace}>🏇 レースを予想する</button>
         </div>
       </div>
+
+      <AutoResultBar status={auto} due={pending.filter(r => isDue(r)).length} onRun={onFetchResults} />
 
       <div className="stats-grid">
         <div className="stat-card">

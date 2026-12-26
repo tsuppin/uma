@@ -219,7 +219,8 @@ export interface RaceResult {
   };
   incidents?: string; // 競走中の出来事等
   hitTickets?: number[][];
-  profit?: number;
+  profit?: number;    // 払戻金額
+  invested?: number;  // 購入額（自動取得のとき。ないときは1300円とみなす）
   learningApplied?: boolean;
   learningNotes?: string;
   hits?: {
@@ -266,6 +267,13 @@ export interface TagStats {
   venue?: string;    // 競馬場名（競馬場別集計用）
 }
 
+/** WIN5の買い目。発売締切前に出したものだけを残す */
+export interface Win5Bet {
+  date: string;
+  raceIds: string[];
+  tickets: { numbers: number[]; prob: number }[]; // numbers は raceIds と同じ並びの馬番
+}
+
 export interface AppState {
   races: Race[];
   win5Races?: Race[];
@@ -279,6 +287,7 @@ export interface AppState {
     totalReturn: number;
     roi: number;
   };
+  win5Bets?: Win5Bet[];        // WIN5の買い目（結果との照合用）
   tagStats?: TagStats[];       // タグ別バックテスト集計（NEW）
   masterData: MasterData;      // 蓄積されたエンティティデータ
 }
