@@ -1,0 +1,44 @@
+# 地方競馬の予想モデルの学習と検証
+#   ml/nar_request.txt を変えて feat/nar-model に送ったときだけ動く（公式サイトの各ファイルは1日1回まで）
+#   取得した元データは実行が終わると消える。残すのはモデルと検証結果だけ
+name: nar-model
+on:
+  push:
+    branches: [feat/nar-model]
+    paths: [ml/nar_request.txt]
+permissions:
+  contents: write
+concurrency: nar-model
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: 学習
+        run: |
+          status=keiba_data/nar_status.txt
+          fail() { { echo "失敗: $1"; tail -c 1500 "$2"; } > $status; exit 0; }
+          work=$RUNNER_TEMP/nar
+          mkdir -p "$work"
+          read -r mode first last odds < ml/nar_request.txt
+          npm install --no-package-lock --no-audit --no-fund > "$work/npm.log" 2>&1 || fail 準備 "$work/npm.log"
+          npm install --no-save --no-package-lock --no-audit --no-fund esbuild@0.25 >> "$work/npm.log" 2>&1 || fail 準備 "$work/npm.log"
+          pip install -q pandas numpy scikit-learn lightgbm > "$work/pip.log" 2>&1 || fail 準備 "$work/pip.log"
+          npx esbuild ml/nar_collect.ts --bundle --platform=node --external:next --outfile=nar_collect.cjs --log-level=error > "$work/build.log" 2>&1 || fail 準備 "$work/build.log"
+          NODE_OPTIONS=--max-old-space-size=6000 node nar_collect.cjs "$mode" "$work" "$first" "$last" "$odds" > "$work/collect.log" 2>&1 || fail 取得 "$work/collect.log"
+          if [ "$mode" = full ]; then
+            python ml/train_nar.py "$work" > "$work/train.log" 2>&1 || fail 学習 "$work/train.log"
+          fi
+          { echo "成功: $mode"; tail -c 1500 "$work/collect.log"; } > $status
+      - name: 結果を残す
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add keiba_data/nar_status.txt
+          for f in keiba_data/nar_report.md keiba_data/nar_top3_* keiba_data/nar_win_*; do [ -f "$f" ] && git add "$f"; done
+          git commit -m "chore: 地方モデルの実行結果" && git push || true
