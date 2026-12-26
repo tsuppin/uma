@@ -34,6 +34,8 @@ DATA_DIR = os.path.join(BASE_DIR, 'keiba_data')
 CALENDAR_PATH = os.path.join(BASE_DIR, 'ml', 'jra_calendar.json')
 MODEL_PATH = os.path.join(DATA_DIR, 'jra_pooled_model.txt')
 META_PATH = os.path.join(DATA_DIR, 'jra_pooled_meta.json')
+WIN_MODEL_PATH = os.path.join(DATA_DIR, 'jra_win_model.txt')   # 1着の確率（単勝の期待値用）
+WIN_META_PATH = os.path.join(DATA_DIR, 'jra_win_meta.json')
 APP_MODEL_PATH = os.path.join(BASE_DIR, 'app', 'lib', 'jraModel.json')
 
 VENUE_CODES = {'札幌': '01', '函館': '02', '福島': '03', '新潟': '04', '東京': '05',
@@ -54,6 +56,11 @@ PARAMS = dict(objective='binary', learning_rate=0.03, num_leaves=15, min_child_s
               feature_fraction=0.8, bagging_fraction=0.8, bagging_freq=5, lambda_l2=5,
               verbose=-1, seed=1)
 ROUNDS = 100
+
+# 単勝の「買い候補」: 期待値（1着の確率×単勝オッズ）がこの値以上で、オッズが上限未満の馬。
+# 2023〜25年の検証で回収率は約86%（毎レース◎を買うと約80%）。100%を超える基準ではない。
+# app/lib/jraModel.ts にも同じ値がある
+BUY_MIN_EV, BUY_MAX_ODDS = 0.85, 20
 
 
 def normalize_jockey(name) -> str:
@@ -218,6 +225,16 @@ def fit(train: pd.DataFrame, features=None):
     return booster, meta
 
 
+def win_target(d: pd.DataFrame) -> pd.DataFrame:
+    return d.assign(y=(d['res'] == 1).astype(int))
+
+
+def win_prob(d: pd.DataFrame, booster, meta: dict) -> pd.Series:
+    """1着の確率。同じレースの合計が1になるように揃える"""
+    p = pd.Series(predict_frame(d, booster, meta), index=d.index)
+    return p / p.groupby(d['race_id']).transform('sum')
+
+
 def odds_score(d: pd.DataFrame, meta: dict) -> np.ndarray:
     return _odds_matrix(d) @ np.array(meta['coef']) + meta['intercept']
 
@@ -239,14 +256,10 @@ def load_model():
         return lgb.Booster(model_file=MODEL_PATH), json.load(f)
 
 
-def export_app_model():
-    """
-    保存済みのモデルを、画面アプリが読むJSONに書き出す。
-    木: f=特徴量番号 t=しきい値 d=欠損の扱い（0:0とみなす 1:左へ 2:右へ） l,r=子（負なら葉 ~i） v=葉の値
-    """
-    with open(META_PATH, encoding='utf-8') as f:
+def _app_model(model_path: str, meta_path: str) -> dict:
+    with open(meta_path, encoding='utf-8') as f:
         meta = json.load(f)
-    with open(MODEL_PATH, encoding='utf-8') as f:
+    with open(model_path, encoding='utf-8') as f:
         blocks = f.read().split('end of trees')[0].split('\nTree=')[1:]
     trees = []
     for block in blocks:
@@ -257,10 +270,18 @@ def export_app_model():
                       'd': [missing[x] for x in ints['decision_type']],
                       'l': ints['left_child'], 'r': ints['right_child'],
                       'v': [float(x) for x in kv['leaf_value'].split()]})
-    keys = ('features', 'coef', 'intercept', 'jockey_te', 'jockey_mean', 'years')
+    return {**{k: meta[k] for k in ('features', 'coef', 'intercept', 'jockey_te', 'jockey_mean', 'years')}, 'trees': trees}
+
+
+def export_app_model():
+    """
+    保存済みのモデル（3着以内と1着）を、画面アプリが読むJSONに書き出す。
+    木: f=特徴量番号 t=しきい値 d=欠損の扱い（0:0とみなす 1:左へ 2:右へ） l,r=子（負なら葉 ~i） v=葉の値
+    """
+    out = {'top3': _app_model(MODEL_PATH, META_PATH), 'win': _app_model(WIN_MODEL_PATH, WIN_META_PATH)}
     with open(APP_MODEL_PATH, 'w', encoding='utf-8') as f:
-        json.dump({**{k: meta[k] for k in keys}, 'trees': trees}, f, ensure_ascii=False, separators=(',', ':'))
-    print(f"[SAVE] {APP_MODEL_PATH}（{len(trees)}本）")
+        json.dump(out, f, ensure_ascii=False, separators=(',', ':'))
+    print(f"[SAVE] {APP_MODEL_PATH}")
 
 
 def _day_number(s) -> float:
@@ -366,6 +387,24 @@ def evaluate(data: pd.DataFrame, features=None):
               f" / ◎3着内 {top['y'].mean():.1%} / ◎単勝回収率 {(top['odds'] * (top['res'] == 1)).mean():.1%}")
 
 
+def evaluate_win(data: pd.DataFrame):
+    last = data['year'].max()
+    train, test = data[data['year'] < last], data[data['year'] == last]
+    booster, meta = fit(win_target(train))
+    ev = win_prob(test, booster, meta) * test['odds']
+    ret = test['odds'] * (test['res'] == 1)
+    buy = (ev >= BUY_MIN_EV) & (test['odds'] < BUY_MAX_ODDS)
+    print(f"[EVAL {last}] 単勝の回収率: 買い候補 {ret[buy].mean():.1%}（{buy.sum()}点） / 見送り {ret[~buy].mean():.1%}（{(~buy).sum()}点）")
+
+
+def save_model(data: pd.DataFrame, model_path: str, meta_path: str):
+    booster, meta = fit(data)
+    booster.save_model(model_path)
+    with open(meta_path, 'w', encoding='utf-8') as f:
+        json.dump(meta, f, ensure_ascii=False, indent=1)
+    print(f"[SAVE] {model_path}")
+
+
 def main():
     ap = argparse.ArgumentParser(description='JRA全場まとめ + 前走成績モデルの学習')
     ap.add_argument('--eval', action='store_true', help='最新年で検証だけ行う（モデルは保存しない）')
@@ -386,12 +425,10 @@ def main():
 
     if args.eval:
         evaluate(data)
+        evaluate_win(data)
         return
-    booster, meta = fit(data)
-    booster.save_model(MODEL_PATH)
-    with open(META_PATH, 'w', encoding='utf-8') as f:
-        json.dump(meta, f, ensure_ascii=False, indent=1)
-    print(f"[SAVE] {MODEL_PATH}")
+    save_model(data, MODEL_PATH, META_PATH)
+    save_model(win_target(data), WIN_MODEL_PATH, WIN_META_PATH)
     export_app_model()
 
 

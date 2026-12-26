@@ -1,4 +1,4 @@
-// JRAの3着以内確率（機械学習モデル）
+// JRAの3着以内確率と1着の確率（機械学習モデル）
 //   ml/jra_pooled.py と同じ計算を画面側で行う。特徴量を変えるときは両方を直すこと。
 //   モデル本体の jraModel.json は `python ml/jra_pooled.py --export-app` で書き出す。
 import { Horse, PastRace, Race } from "../types";
@@ -6,12 +6,18 @@ import { JRA_TRACKS } from "./cardTypes";
 import data from "./jraModel.json";
 
 interface Tree { f: number[]; t: number[]; d: number[]; l: number[]; r: number[]; v: number[] }
-const model = data as unknown as {
+interface Model {
   features: string[]; coef: number[]; intercept: number;
   jockey_te: Record<string, number>; jockey_mean: number; trees: Tree[];
-};
-const KNOWN = Object.keys(model.jockey_te);
-const isKnown = (name: string) => Object.hasOwn(model.jockey_te, name);
+}
+const { top3, win } = data as unknown as { top3: Model; win: Model };
+const KNOWN = Object.keys(top3.jockey_te);
+const isKnown = (name: string) => Object.hasOwn(top3.jockey_te, name);
+
+// 単勝の「買い候補」の基準（ml/jra_pooled.py の BUY_MIN_EV, BUY_MAX_ODDS と同じ）
+// 2023〜25年の検証で回収率は約86%。100%を超える基準ではない
+const BUY_MIN_EV = 0.85;
+const BUY_MAX_ODDS = 20;
 
 export const isJra = (race: Race): boolean => JRA_TRACKS.includes(race.venue);
 const hasOdds = (h: Horse): boolean => Number(h.odds) >= 1;
@@ -72,8 +78,8 @@ function treeValue(tree: Tree, x: number[]): number {
   return tree.v[~node];
 }
 
-/** 馬番 → 3着以内確率。オッズのない馬は含めない */
-export function jraProbabilities(race: Race): Map<number, number> {
+/** 馬番 → モデルが出す確率。オッズのない馬は含めない */
+function probabilities(race: Race, model: Model): Map<number, number> {
   const out = new Map<number, number>();
   if (waitingForOdds(race)) return out;
   const horses = race.horses.filter(hasOdds);
@@ -115,4 +121,19 @@ export function jraProbabilities(race: Race): Map<number, number> {
     out.set(h.number, 1 / (1 + Math.exp(-raw)));
   }
   return out;
+}
+
+/** 馬番 → 3着以内確率 */
+export const jraProbabilities = (race: Race): Map<number, number> => probabilities(race, top3);
+
+/** 馬番 → 単勝の期待値（1着の確率×オッズ）と、買い候補かどうか */
+export function jraWinValues(race: Race): Map<number, { ev: number; buy: boolean }> {
+  const probs = probabilities(race, win);
+  const total = [...probs.values()].reduce((a, b) => a + b, 0);
+  const odds = new Map(race.horses.map(h => [h.number, Number(h.odds)]));
+  return new Map([...probs].map(([number, p]) => {
+    const o = odds.get(number)!;
+    const ev = (p / total) * o;
+    return [number, { ev, buy: ev >= BUY_MIN_EV && o < BUY_MAX_ODDS }];
+  }));
 }

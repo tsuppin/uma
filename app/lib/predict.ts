@@ -3,7 +3,7 @@
 //   地方: これまでどおりルール採点で順位を決める
 import { LearningPatch, MasterData, Prediction, Race } from "../types";
 import { calculateTsuchiyaScore, sortPredictions } from "./engine";
-import { isJra, jraProbabilities } from "./jraModel";
+import { isJra, jraProbabilities, jraWinValues } from "./jraModel";
 
 /** 順位順の予想を返す。JRAでオッズが未発表のときは空 */
 export function predictRace(race: Race, patches: LearningPatch[], masterData: MasterData): Prediction[] {
@@ -12,6 +12,7 @@ export function predictRace(race: Race, patches: LearningPatch[], masterData: Ma
   }
   const probs = jraProbabilities(race);
   if (probs.size === 0) return [];
+  const values = jraWinValues(race);
   return sortPredictions(race.horses.map(h => {
     let rule: Prediction | undefined;
     try {
@@ -25,6 +26,7 @@ export function predictRace(race: Race, patches: LearningPatch[], masterData: Ma
     return {
       horseId: h.id, horseName: h.name, horseNumber: h.number,
       potential, evIndex: potential, prob,
+      winEv: values.get(h.number)?.ev, winBuy: values.get(h.number)?.buy,
       ruleScore: rule?.potential, darkness: rule?.darkness ?? 0,
       tags: rule?.tags ?? [], aptitudeTags: rule?.aptitudeTags ?? [], targetTag: rule?.targetTag,
     };

@@ -64,14 +64,15 @@ export function generateModelFormation(predictions: Prediction[], type: Formatio
     return sum + 1 / Math.max(product / (t.length === 3 ? 4 : t.length === 2 ? 2 : 1), 1.1);
   }, 0);
   const syntheticOdds = inverse > 0 ? Math.round(10 / inverse) / 10 : 0;
+  const skip = type === "win" && predictions.find(p => p.horseNumber === a)?.winBuy === false;
   const thin = tickets.length > 0 && syntheticOdds < 2;
 
   return {
     type, col1: nums(col1), col2: col2 && nums(col2), col3: col3 && nums(col3),
     tickets, totalPoints: tickets.length, limitPoints,
     axisHorses: axis, darkHorses: others, syntheticOdds, strategy,
-    riskLevel: thin ? "risk" : type === "win" || type === "place" || type === "wide" ? "safe" : "normal",
+    riskLevel: thin || skip ? "risk" : type === "win" || type === "place" || type === "wide" ? "safe" : "normal",
     stakeGuide: GUIDE,
-    warningMessage: thin ? "合成オッズの目安が2倍未満です。的中しても利益が小さいか、元本割れになる可能性があります。" : undefined,
+    warningMessage: skip ? "この馬の単勝は、期待値が基準に届かないか、オッズが20倍以上のため「見送り」です。" : thin ? "合成オッズの目安が2倍未満です。的中しても利益が小さいか、元本割れになる可能性があります。" : undefined,
   };
 }

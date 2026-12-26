@@ -63,6 +63,8 @@ export default function PredictionView({ race, onRunPrediction, onEnterResult, o
   const predictions = race.predictions || [];
   const hasPrediction = predictions.length > 0;
   const byModel = hasModelRanking(predictions);
+  const hasEv = predictions.some(p => p.winEv !== undefined);
+  const winBuys = predictions.filter(p => p.winBuy);
 
   useEffect(() => {
     if (hasPrediction && race.waveLevel) {
@@ -132,8 +134,14 @@ export default function PredictionView({ race, onRunPrediction, onEnterResult, o
             <div className="card-title">📊 土屋プロトコル解析結果</div>
             <div className="fs-xs text-muted">{byModel ? "順位: 機械学習による3着内確率 / ルール点とタグは参考" : "A評価（軸）: 上位3頭 / B評価（ヒモ穴）: Darkness上位"}</div>
           </div>
+          {hasEv && (
+            <div className="alert alert-info mb-8" style={{ display: "block" }} role="status">
+              <div className="fw-700">{winBuys.length > 0 ? `💴 単勝の買い候補: ${winBuys.map(p => `${p.horseNumber}番`).join("、")}` : "✋ 単勝は見送り（買い候補なし）"}</div>
+              <div className="fs-xs text-muted">期待値0.85以上・オッズ20倍未満が買い候補です。予想したときのオッズで計算しています。過去の検証では回収率約86%で、利益が出る基準ではありません。</div>
+            </div>
+          )}
           <table className="horse-table">
-            <thead><tr><th>順位</th><th>馬番</th><th>馬名</th><th>{byModel ? "3着内確率" : "Potential"}</th><th>{byModel ? "ルール点" : "Darkness"}</th><th>タグ</th></tr></thead>
+            <thead><tr><th>順位</th><th>馬番</th><th>馬名</th><th>{byModel ? "3着内確率" : "Potential"}</th>{hasEv && <th>期待値</th>}<th>{byModel ? "ルール点" : "Darkness"}</th><th>タグ</th></tr></thead>
             <tbody>
               {predictions.map((p, i) => {
                 const isAxis = i < 3;
@@ -159,6 +167,12 @@ export default function PredictionView({ race, onRunPrediction, onEnterResult, o
                         <span className={`score-value ${isAxis ? "text-gold" : "text-primary"}`}>{byModel ? (p.prob === undefined ? "オッズなし" : `${p.potential}%`) : p.potential}</span>
                       </div>
                     </td>
+                    {hasEv && (
+                      <td className="fs-sm">
+                        <div className="fw-600">{p.winEv?.toFixed(2) ?? "-"}</div>
+                        <div className={`fs-xs ${p.winBuy ? "text-gold fw-700" : "text-muted"}`}>{p.winBuy ? "買い" : "見送り"}</div>
+                      </td>
+                    )}
                     <td className="fw-600 fs-sm text-purple">{byModel ? p.ruleScore ?? "-" : p.darkness.toFixed(2)}</td>
                     <td>
                       <div className="tags-wrap">

@@ -152,6 +152,8 @@ export interface Prediction {
   targetTag?: boolean;     // 物理的狙い馬タグ
   rank?: number;           // 予想順位
   prob?: number;           // 3着以内確率 0〜1（JRAの機械学習モデル。ある場合は順位と買い目をこれで決める）
+  winEv?: number;          // 単勝の期待値（1着の確率×予想時のオッズ。JRAのみ）
+  winBuy?: boolean;        // 単勝の買い候補か（false は見送り）
   ruleScore?: number;      // ルール採点の点数（JRAでは参考）
 }
 
