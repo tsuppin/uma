@@ -12,6 +12,7 @@ Tsuchiya Protocol-Omega - テキストベース予想実行スクリプト
 """
 
 import argparse
+import glob
 import os
 import sys
 import pandas as pd
@@ -19,7 +20,7 @@ import lightgbm as lgb
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ml.build_training_data import build_df_from_file
-from ml.train_utils import preprocess_common, ALL_FEATURES
+from ml.train_utils import preprocess_for_prediction
 
 # 競馬場名（日本語）からローマ字へのマッピング（モデルファイル名解決用）
 JP_TO_ROMAN = {
@@ -50,19 +51,6 @@ def predict(df: pd.DataFrame, venue: str):
     # 会場名の解決
     roman_venue = JP_TO_ROMAN.get(venue, venue.lower())
     
-    # 欠損埋め等の前処理
-    df = preprocess_common(df)
-    
-    # 特徴量のフィルタリング
-    available_features = [f for f in ALL_FEATURES if f in df.columns]
-    if len(available_features) < len(ALL_FEATURES):
-        missing = set(ALL_FEATURES) - set(available_features)
-        print(f"⚠️  一部の特徴量が欠損しています。0で埋め合わせます: {missing}")
-        for col in missing:
-            df[col] = 0.0
-            
-    X = df[ALL_FEATURES]
-    
     # モデルのロード
     base_dir = os.path.dirname(os.path.abspath(__file__))
     model_path = os.path.join(base_dir, 'keiba_data', f"{roman_venue}_ensemble_model.txt")
@@ -74,7 +62,37 @@ def predict(df: pd.DataFrame, venue: str):
         
     print(f"✅ モデルロード完了: {model_path}")
     booster = lgb.Booster(model_file=model_path)
-    
+
+    # 騎手成績の集計に使う成績CSV（学習時と同じファイル）
+    csv_files = sorted(glob.glob(os.path.join(base_dir, 'keiba_data', f"{roman_venue}_20*_full.csv")))
+    if not csv_files:
+        print(f"❌ エラー: 成績CSVが見つかりません: keiba_data/{roman_venue}_20XX_full.csv")
+        return
+    history = pd.concat([pd.read_csv(f, low_memory=False) for f in csv_files], ignore_index=True)
+    df = preprocess_for_prediction(df, history)
+
+    unknown = df.loc[~df['jockey_known'], 'jockey'].tolist()
+    if unknown:
+        print(f"⚠️  成績データにない騎手（平均値で補完）: {unknown}")
+    if df['単勝'].isna().all():
+        print("❌ エラー: 単勝オッズが1頭も読み取れませんでした。")
+        print("   このモデルはオッズへの依存が大きく、オッズなしでは意味のある予想になりません。")
+        return
+    if df['単勝'].isna().any():
+        print("⚠️  単勝オッズがない馬がいます。このモデルはオッズへの依存が大きいため、精度が落ちます。")
+
+    # 特徴量の並びはモデル自身が持つ名前に合わせる
+    features = booster.feature_name()
+    missing = [f for f in features if f not in df.columns]
+    # 学習に使われていない特徴量（分岐に一度も出ない）は値が結果に影響しない
+    used = {f for f, n in zip(features, booster.feature_importance('split')) if n > 0}
+    if used & set(missing):
+        print(f"❌ エラー: モデルが使う特徴量が足りません: {sorted(used & set(missing))}")
+        return
+    for col in missing:
+        df[col] = 0.0
+    X = df[features].astype(float)
+
     # 推論
     preds = booster.predict(X)
     
@@ -123,7 +141,7 @@ def main():
         sys.exit(1)
         
     print(f"⏳ テキストを解析しています: {args.file} (モード: 出馬表)")
-    df = build_df_from_file(args.file, venue_filter=args.venue, mode='past')
+    df = build_df_from_file(args.file, venue_filter=args.venue, mode='entry')
     
     predict(df, args.venue)
 

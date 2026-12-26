@@ -101,6 +101,30 @@ def build_row_from_result(
     return row
 
 
+def build_row_for_entry(
+    race_info: Dict[str, Any],
+    horse: Dict[str, Any],
+    race_date_obj: Optional[date] = None,
+) -> Dict[str, Any]:
+    """
+    【予測モード】
+    これから走るレースの行を作る。past_races[0] を前走として使う。
+    着順は未知なので result は None。初出走の馬も残す。
+    """
+    past_races = horse.get('past_races', [])
+    prev = past_races[0] if len(past_races) >= 1 else None
+    prev2 = past_races[1] if len(past_races) >= 2 else None
+
+    row = _build_base_row(race_info, horse, 0, prev, prev2, race_date_obj)
+    row['result'] = None
+    row['target'] = None
+    # 未発表のオッズ・人気は 0（＝極端な人気馬扱い）にせず欠損にする
+    for col in ('単勝', '人気'):
+        if not row[col]:
+            row[col] = float('nan')
+    return row
+
+
 def build_row_from_past(
     race_info: Dict[str, Any],
     horse: Dict[str, Any],
@@ -486,7 +510,8 @@ def build_rows_from_text(
         text:         テキストデータ（JRA/NAR の出馬表・成績表）
         venue_filter: 指定した場合、その競馬場のデータのみ抽出
         mode:         'result'  → 成績表モード（着順が含まれる）
-                      'past'    → 出馬表モード（過去走から生成）
+                      'past'    → 出馬表モード（過去走から学習行を生成）
+                      'entry'   → 予測モード（今走の行を生成。着順は未知）
                       'auto'    → 自動判定（デフォルト）
     Returns:
         学習行の辞書リスト
@@ -507,6 +532,9 @@ def build_rows_from_text(
     if mode == 'auto':
         if parsed.get('format') == 'jra_result':
             mode = 'result'
+        elif parsed.get('format') == 'jra':
+            # JRA出馬表の frame は枠番であり着順ではない
+            mode = 'past'
         else:
             first_horse = horses[0] if horses else {}
             actual_result_candidate = first_horse.get('frame', 0)
@@ -524,6 +552,8 @@ def build_rows_from_text(
             else:
                 actual_result = horse.get('frame', 0)
             row = build_row_from_result(race_info, horse, actual_result, race_date_obj)
+        elif mode == 'entry':
+            row = build_row_for_entry(race_info, horse, race_date_obj)
         else:
             # 出馬表モード: past_races[0] から生成
             row = build_row_from_past(race_info, horse)

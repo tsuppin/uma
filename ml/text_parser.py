@@ -610,6 +610,46 @@ def _parse_nar_horse(lines: List[str]) -> Optional[Dict[str, Any]]:
 # 3. JRA テキストパーサー
 # =============================================================================
 
+def _parse_jra_web_header(header: List[str], info: Dict[str, Any]) -> None:
+    """
+    JRA公式サイトの出馬表ヘッダーを解析して info を更新する。
+      "2026年6月20日（土曜） 3回東京5日\t発走時刻：10時05分"
+      "1レース" / "3歳未勝利" / "3歳\t未勝利\t牝［指定］\t馬齢\tコース：1,600メートル（ダート・左）"
+    """
+    tracks = '|'.join(ALL_TRACKS_JRA)
+    for i, raw in enumerate(header):
+        l = raw.strip()
+
+        dm = re.search(r'(\d{4})年\s*(\d{1,2})月\s*(\d{1,2})日', l)
+        if dm and not info['date']:
+            info['date'] = f"{dm.group(1)}-{dm.group(2).zfill(2)}-{dm.group(3).zfill(2)}"
+            vm = re.search(rf'\d+回\s*({tracks})\s*\d+日', l)
+            if vm:
+                info['venue'] = vm.group(1)
+            rm = re.search(r'(\d{1,2})レース', l)
+            if rm:
+                info['race_number'] = int(rm.group(1))
+
+        cm = re.search(r'コース\s*[：:]\s*([\d,，]+)\s*メートル\s*[（(](.*)$', l)
+        if cm:
+            info['distance'] = int(re.sub(r'[,，]', '', cm.group(1)))
+            # 障害の「芝→ダート」は先に書かれた方を採用する
+            info['surface'] = "芝" if cm.group(2).startswith("芝") or (
+                "芝" in cm.group(2) and "ダート" not in cm.group(2)) else "ダート"
+            parts = [p.strip() for p in raw.split('\t')]
+            if len(parts) >= 2:
+                info['race_class'] = ''.join(parts[:2])
+            # 直前の「Nレース」の次の行がレース名
+            for j in range(i - 1, max(-1, i - 6), -1):
+                nm = re.match(r'^(\d{1,2})レース$', header[j].strip())
+                if nm:
+                    info['race_number'] = int(nm.group(1))
+                    names = [x.strip() for x in header[j + 1:i] if x.strip()]
+                    if names:
+                        info['race_name'] = names[0]
+                    break
+
+
 def _parse_jra_race_header(text: str, lines: List[str]) -> Dict[str, Any]:
     """JRA テキストのレースヘッダーを解析する"""
     info: Dict[str, Any] = {
@@ -624,6 +664,13 @@ def _parse_jra_race_header(text: str, lines: List[str]) -> Dict[str, Any]:
     if hm:
         info['venue']       = hm.group(2).strip()
         info['race_number'] = int(hm.group(4))
+
+    # 馬ブロックより前をヘッダーとみなす（JRA公式サイトは先頭にメニューが長く入る）
+    header_end = next(
+        (i for i, l in enumerate(lines) if re.match(r'^[\s\t　]*枠[\s\t　]*\d', l)),
+        len(lines)
+    )
+    _parse_jra_web_header(lines[:header_end], info)
 
     for l in lines[:30]:
         l = l.strip()
@@ -711,8 +758,13 @@ def _parse_jra_past_races(lines: List[str], start_idx: int) -> List[Dict[str, An
                 pr_race_class = parts[1].strip() if len(parts) > 1 else ""
             else:
                 pr_race_name = name_class_line
-                pr_race_class = lines[idx].strip() if idx < len(lines) else ""
-                idx += 1
+                next_line = lines[idx].strip() if idx < len(lines) else ""
+                if re.search(r'\d+着|\d+頭', next_line):
+                    # クラス行がない形式（次がもう着順行）: レース名をクラスとしても使う
+                    pr_race_class = name_class_line
+                else:
+                    pr_race_class = next_line
+                    idx += 1
 
         # "X着 Y頭Z番"
         rl = lines[idx].strip() if idx < len(lines) else ""
@@ -859,6 +911,40 @@ def _parse_jra_past_races(lines: List[str], start_idx: int) -> List[Dict[str, An
     return past_races
 
 
+def _parse_jra_top_block(lines: List[str], idx: int) -> Optional[Dict[str, Any]]:
+    """
+    馬名の直後にある「オッズ / (N番人気) / 馬体重(増減)」を読む。
+    朝の出馬表のように馬体重やオッズがまだない場合は、ある分だけ読む。
+    1つも見つからなければ None（従来形式）。
+    """
+    top = {'odds': 0.0, 'popularity': 0, 'weight': 0, 'weight_chg': 0, 'next_idx': idx}
+    found = False
+    while idx < len(lines):
+        l = lines[idx].strip()
+        if not l or re.match(r'^[-－―*]+(\.[-*]+)?$', l):
+            idx += 1
+            continue
+        om = re.match(r'^(\d+\.\d+)\s*(?:[（(](\d+)番人気[）)])?$', l)
+        pm = re.match(r'^[（(](\d+)番人気[）)]$', l)
+        wm = re.match(r'^(\d{3})kg\s*(?:[（(]\s*([+\-±]?\d+|初出走|計不)\s*[）)])?$', l)
+        if om:
+            top['odds'] = float(om.group(1))
+            if om.group(2):
+                top['popularity'] = int(om.group(2))
+        elif pm:
+            top['popularity'] = int(pm.group(1))
+        elif wm:
+            top['weight'] = int(wm.group(1))
+            chg = (wm.group(2) or '0').replace('±', '')
+            top['weight_chg'] = int(chg) if re.match(r'^[+\-]?\d+$', chg) else 0
+        else:
+            break
+        found = True
+        idx += 1
+        top['next_idx'] = idx
+    return top if found else None
+
+
 def _parse_jra_horse(lines: List[str]) -> Optional[Dict[str, Any]]:
     """JRA の馬ブロック（1頭分）を解析する"""
     if not lines:
@@ -877,7 +963,7 @@ def _parse_jra_horse(lines: List[str]) -> Optional[Dict[str, Any]]:
             number = int(cl)
             idx += 1
             break
-        if cl in ("", "ブリンカー", "勝負服の画像"):
+        if cl in ("", "勝負服の画像"):
             idx += 1
         else:
             break
@@ -889,6 +975,11 @@ def _parse_jra_horse(lines: List[str]) -> Optional[Dict[str, Any]]:
 
     name    = lines[idx].strip() if idx < len(lines) else ""
     idx += 1
+
+    # JRA公式サイトの新形式: 馬名の直後にオッズ・人気・馬体重が並ぶ
+    top = _parse_jra_top_block(lines, idx)
+    if top:
+        idx = top['next_idx']
 
     # 空行スキップ
     while idx < len(lines) and (not lines[idx].strip() or lines[idx].strip().isdigit()):
@@ -937,10 +1028,16 @@ def _parse_jra_horse(lines: List[str]) -> Optional[Dict[str, Any]]:
         else:
             break
 
+    # オッズ・馬体重の発表前: 血統の直後がもう性齢なら新形式として扱う
+    if not top:
+        peek = next((l.strip() for l in lines[idx:] if l.strip() not in ("", "勝負服の画像")), "")
+        if re.match(r'^([牡牝セ]|せん)\d+/', peek):
+            top = {'odds': 0.0, 'popularity': 0, 'weight': 0, 'weight_chg': 0}
+
     # オッズ
-    odds = 0.0
-    popularity = 0
-    while idx < len(lines):
+    odds = top['odds'] if top else 0.0
+    popularity = top['popularity'] if top else 0
+    while idx < len(lines) and not top:
         l = lines[idx].strip()
         if re.match(r'^\d+\.?\d+$', l) and ":" not in l:
             odds = float(l)
@@ -948,14 +1045,14 @@ def _parse_jra_horse(lines: List[str]) -> Optional[Dict[str, Any]]:
             break
         idx += 1
 
-    pm = re.search(r'(\d+)番人気', lines[idx].strip()) if idx < len(lines) else None
+    pm = re.search(r'(\d+)番人気', lines[idx].strip()) if idx < len(lines) and not top else None
     if pm:
         popularity = int(pm.group(1))
         idx += 1
 
     # 馬体重・性齢
-    horse_weight = 480
-    horse_weight_chg = 0
+    horse_weight = (top['weight'] if top else 0) or 480
+    horse_weight_chg = top['weight_chg'] if top else 0
     gender = "牡"
     age    = 4
     coat_color = ""
@@ -963,7 +1060,7 @@ def _parse_jra_horse(lines: List[str]) -> Optional[Dict[str, Any]]:
     jockey = ""
     is_apprentice = False
 
-    while idx < len(lines):
+    while idx < len(lines) and not top:
         l = lines[idx].strip()
         wm = re.match(r'^(\d+)kg', l)
         if wm:
@@ -978,7 +1075,7 @@ def _parse_jra_horse(lines: List[str]) -> Optional[Dict[str, Any]]:
             break
         idx += 1
 
-    while idx < len(lines) and not lines[idx].strip():
+    while idx < len(lines) and lines[idx].strip() in ("", "勝負服の画像"):
         idx += 1
 
     # 性齢/毛色: "牡3/鹿毛"
