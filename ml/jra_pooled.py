@@ -7,7 +7,7 @@
 #   年を追加したとき: python ml/jra_pooled.py --rebuild-calendar
 #   画面アプリ用に書き出すだけ: python ml/jra_pooled.py --export-app （学習時は自動で書き出す）
 #
-# 画面アプリは app/lib/jraModel.ts で同じ計算をしている。特徴量を変えるときは両方を直すこと。
+# 画面アプリは app/lib/raceModel.ts で同じ計算をしている。特徴量を変えるときは両方を直すこと。
 #
 # 予測 = オッズから求めた確率（ロジスティック回帰）を土台に、LightGBM で補正する。
 #
@@ -59,7 +59,7 @@ ROUNDS = 100
 
 # 単勝の「買い候補」: 期待値（1着の確率×単勝オッズ）がこの値以上で、オッズが上限未満の馬。
 # 2023〜25年の検証で回収率は約86%（毎レース◎を買うと約80%）。100%を超える基準ではない。
-# app/lib/jraModel.ts にも同じ値がある
+# app/lib/raceModel.ts にも同じ値がある
 BUY_MIN_EV, BUY_MAX_ODDS = 0.85, 20
 
 

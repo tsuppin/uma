@@ -128,7 +128,7 @@ export default function KeibaApp() {
   const predictAndSave = (base: AppState, race: Race): AppState => {
     const withRace = base.races.some(r => r.id === race.id) ? base : addRace(base, race);
     const sorted = predictRace(race, withRace.learningPatches, withRace.masterData);
-    // JRAはオッズが出るまで予想できない（画面に「オッズ待ち」と出す）
+    // オッズが出るまで予想できない（画面に「オッズ待ち」と出す）
     if (sorted.length === 0) return updateRace(withRace, { ...race, predictions: undefined, formation: undefined } as Race);
     const formation = generateFormation(sorted, 'trifecta', race);
     return updateRace(withRace, { ...race, predictions: sorted, formation } as Race & { formation: unknown });

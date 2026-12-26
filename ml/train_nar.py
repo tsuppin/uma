@@ -2,6 +2,7 @@
 地方競馬の予想モデルの学習と検証（GitHub Actions で ml/nar_collect.ts のあとに動かす）
 
   python ml/train_nar.py 作業フォルダ
+  python ml/train_nar.py --export-app   保存済みのモデルを画面アプリ用（app/lib/narModel.json）に書き出す
 
 JRA（jra_pooled.py）と同じ特徴量・同じ学習方法。検証は最後の3か月を使い、それより前だけで学習する。
 書き出すのはモデルと検証結果だけで、元データは残さない。
@@ -13,7 +14,7 @@ import sys
 import numpy as np
 import pandas as pd
 
-from jra_pooled import (BUY_MAX_ODDS, BUY_MIN_EV, DATA_DIR, fit, make_features, normalize_jockey,
+from jra_pooled import (BASE_DIR, BUY_MAX_ODDS, BUY_MIN_EV, DATA_DIR, _app_model, fit, make_features, normalize_jockey,
                         predict_frame, save_model, win_prob, win_target)
 
 TEST_MONTHS = 3
@@ -152,5 +153,11 @@ def main(work):
         save_model(frame, os.path.join(DATA_DIR, f'nar_{name}_model.txt'), os.path.join(DATA_DIR, f'nar_{name}_meta.json'))
 
 
+def export_app():
+    out = {n: _app_model(*(os.path.join(DATA_DIR, f'nar_{n}_{f}') for f in ('model.txt', 'meta.json'))) for n in ('top3', 'win')}
+    with open(os.path.join(BASE_DIR, 'app', 'lib', 'narModel.json'), 'w', encoding='utf-8') as f:
+        json.dump(out, f, ensure_ascii=False, separators=(',', ':'))
+
+
 if __name__ == '__main__':
-    main(sys.argv[1])
+    export_app() if sys.argv[1] == '--export-app' else main(sys.argv[1])

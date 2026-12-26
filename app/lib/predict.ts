@@ -1,18 +1,18 @@
 // レースの予想（画面共通の入口）
-//   JRA: 機械学習の3着以内確率で順位を決め、ルール採点のタグと点数は参考として付ける
-//   地方: これまでどおりルール採点で順位を決める
+//   機械学習の3着以内確率で順位を決め、ルール採点のタグと点数は参考として付ける
+//   モデルのない競馬場（帯広など）だけ、ルール採点で順位を決める
 import { LearningPatch, MasterData, Prediction, Race } from "../types";
 import { calculateTsuchiyaScore, sortPredictions } from "./engine";
-import { isJra, jraProbabilities, jraWinValues } from "./jraModel";
+import { hasModel, top3Probabilities, winValues } from "./raceModel";
 
-/** 順位順の予想を返す。JRAでオッズが未発表のときは空 */
+/** 順位順の予想を返す。オッズが未発表のときは空 */
 export function predictRace(race: Race, patches: LearningPatch[], masterData: MasterData): Prediction[] {
-  if (!isJra(race)) {
+  if (!hasModel(race)) {
     return sortPredictions(race.horses.map(h => calculateTsuchiyaScore(h, race, patches, masterData)));
   }
-  const probs = jraProbabilities(race);
+  const probs = top3Probabilities(race);
   if (probs.size === 0) return [];
-  const values = jraWinValues(race);
+  const values = winValues(race);
   return sortPredictions(race.horses.map(h => {
     let rule: Prediction | undefined;
     try {

@@ -4,7 +4,7 @@ import { AppState, Win5Bet } from "../types";
 import { getWin5Days } from "../lib/cardClient";
 import { Win5Day } from "../lib/cardTypes";
 import { dateLabel, message, Retry } from "./AutoPredictPanel";
-import { isJra, waitingForOdds } from "../lib/jraModel";
+import { isJra, waitingForOdds } from "../lib/raceModel";
 import { win5Tickets } from "../lib/win5Tickets";
 
 type OnLoad = (day: Win5Day) => Promise<{ raceIds: string[]; problems: string[] }>;

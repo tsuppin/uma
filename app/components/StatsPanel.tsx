@@ -1,6 +1,6 @@
 "use client";
 import { AppState } from "../types";
-import { isJra } from "../lib/jraModel";
+import { isJra } from "../lib/raceModel";
 import { BetRow, BetTotal, betTotals } from "../lib/settle";
 
 const BET_ROWS: [BetRow, string][] = [

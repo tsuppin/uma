@@ -2,7 +2,7 @@
 import { useState, useEffect } from "react";
 import { Race, Formation } from "../types";
 import { generateFormation, hasModelRanking } from "../lib/formation";
-import { waitingForOdds } from "../lib/jraModel";
+import { isJra, waitingForOdds } from "../lib/raceModel";
 import MobileRaceEntry from "./MobileRaceEntry";
 import RacePaceChart from "./RacePaceChart";
 
@@ -107,7 +107,7 @@ export default function PredictionView({ race, onRunPrediction, onEnterResult, o
       </div>
 
       {!hasPrediction && waitingForOdds(race) && (
-        <div className="alert alert-warning" role="status">⏳ オッズ待ち: JRAの予想には単勝オッズが必要です。発売が始まったら「予想実行」を押してください。</div>
+        <div className="alert alert-warning" role="status">⏳ オッズ待ち: 予想には単勝オッズが必要です。発売が始まったら「予想実行」を押してください。</div>
       )}
 
       <nav className="tabs" aria-label="予測ビュータブ">
@@ -135,7 +135,7 @@ export default function PredictionView({ race, onRunPrediction, onEnterResult, o
           {hasEv && (
             <div className="alert alert-info mb-8" style={{ display: "block" }} role="status">
               <div className="fw-700">{winBuys.length > 0 ? `💴 単勝の買い候補: ${winBuys.map(p => `${p.horseNumber}番`).join("、")}` : "✋ 単勝は見送り（買い候補なし）"}</div>
-              <div className="fs-xs text-muted">期待値0.85以上・オッズ20倍未満が買い候補です。予想したときのオッズで計算しています。過去の検証では回収率約86%で、利益が出る基準ではありません。</div>
+              <div className="fs-xs text-muted">期待値0.85以上・オッズ20倍未満が買い候補です。予想したときのオッズで計算しています。過去の検証では回収率約{isJra(race) ? "86%" : "84%"}で、利益が出る基準ではありません。</div>
             </div>
           )}
           <table className="horse-table">
