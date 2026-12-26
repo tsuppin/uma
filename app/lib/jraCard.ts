@@ -47,7 +47,7 @@ async function read(path: string): Promise<string> {
 }
 
 /** 同じ内容を一定時間使い回し、同時に押されても1回だけ取得する */
-function reuse<T>(ms: number) {
+export function reuse<T>(ms: number) {
   const store = new Map<string, { at: number; job: Promise<T> }>();
   return (key: string, work: () => Promise<T>): Promise<T> => {
     const hit = store.get(key);
@@ -62,7 +62,7 @@ function reuse<T>(ms: number) {
 
 // ---------- レース一覧 ----------
 
-interface Listed extends RaceSummary { id: string; venue: string }
+export interface Listed extends RaceSummary { id: string; venue: string; win5?: boolean }
 
 export function parseList(html: string): Listed[] {
   const $ = cheerio.load(html);
@@ -77,6 +77,7 @@ export function parseList(html: string): Listed[] {
     const race = found.get(id) || { id, venue, raceNumber: Number(id.slice(10)), name: "", startTime: "" };
     race.name ||= clean(box.find(".ItemTitle").first().text());
     race.startTime ||= box.find(".RaceList_Itemtime").first().text().match(/\d{1,2}:\d{2}/)?.[0].padStart(5, "0") || "";
+    if (box.find(".Icon_GradeType13").length > 0) race.win5 = true; // WIN5対象の印
     found.set(id, race);
   });
   return [...found.values()].sort((a, b) => a.raceNumber - b.raceNumber);
@@ -88,7 +89,7 @@ const JRA_TRACKS_BY_CODE: Record<string, string> = {
 };
 
 const listCache = reuse<Listed[]>(LIST_MS);
-const getList = (date: string) => listCache(date, async () =>
+export const getList = (date: string) => listCache(date, async () =>
   parseList(await read(`/top/race_list_sub.html?kaisai_date=${date.replace(/-/g, "")}`)));
 
 function addDays(date: string, n: number): string {
@@ -284,6 +285,7 @@ export function parseCard(html: string, race: Listed, date: string, odds: Return
     weather: text.match(/天候\s*[:：]\s*(\S+)/)?.[1] || info.find("[class*='Icon_Weather']").attr("aria-label") || undefined,
     temporaryFencePosition: course[1] === "芝" ? text.match(/m[^/]*?\b([A-D])\b/)?.[1] : undefined,
     headCount: horses.length,
+    ...(race.win5 && { isWin5: true }), // 印がないときは手動の設定を残すため、項目ごと省く
     startTime: text.match(/(\d{1,2}:\d{2})\s*発走/)?.[1] || race.startTime || undefined,
     horses, scratched, weightReady,
     sourceUrl: `${BASE}/race/shutuba.html?race_id=${race.id}`,

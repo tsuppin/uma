@@ -8,7 +8,7 @@ interface Source {
 }
 
 /** エラーを画面向けの文にして返す */
-async function respond(work: () => Promise<unknown>): Promise<NextResponse> {
+export async function respond(work: () => Promise<unknown>): Promise<NextResponse> {
   try {
     return NextResponse.json(await work(), { headers: { "Cache-Control": "no-store" } });
   } catch (e) {

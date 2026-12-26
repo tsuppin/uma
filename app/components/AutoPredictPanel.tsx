@@ -9,14 +9,14 @@ const WEEK = "日月火水木金土";
 
 type OnPredict = (load: () => Promise<RaceCard>, condition?: Race["condition"]) => void;
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+export const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-function dateLabel(date: string): string {
+export function dateLabel(date: string): string {
   const [y, m, d] = date.split("-").map(Number);
   return `${m}/${d}(${WEEK[new Date(y, m - 1, d).getDay()]})`;
 }
 
-function Retry({ text, onRetry }: { text: string; onRetry: () => void }) {
+export function Retry({ text, onRetry }: { text: string; onRetry: () => void }) {
   return (
     <div className="alert alert-warning" role="alert">
       ⚠️ {text}

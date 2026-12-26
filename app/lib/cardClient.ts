@@ -2,7 +2,7 @@
 //   JRA: netkeiba、地方: 公式のデータダウンロードから、サーバー経由で自動取得する
 //   自動取得できないときのために、JRA公式の出馬表をコピーして読む方法も残している
 import { Horse, Race } from "../types";
-import { JRA_TRACKS, Meeting, NAR_TRACKS, RaceCard, RaceSummary, todayJst } from "./cardTypes";
+import { JRA_TRACKS, Meeting, NAR_TRACKS, RaceCard, RaceSummary, todayJst, Win5Day } from "./cardTypes";
 import { detectFormat, parseJRAOfficialText } from "./parser";
 import { generateId } from "./storage";
 
@@ -26,6 +26,9 @@ export const getRaces = (date: string, venue: string) =>
   get<{ races: RaceSummary[] }>(`${orgOf(venue)}/races`, { date, venue }).then(r => r.races);
 export const getCard = (date: string, venue: string, race: number) =>
   get<{ card: RaceCard & { pastIncomplete?: boolean } }>(`${orgOf(venue)}/card`, { date, venue, race: String(race) }).then(r => r.card);
+
+/** WIN5の対象レース（公開中の開催日ごと） */
+export const getWin5Days = () => get<{ days: Win5Day[] }>("jra/win5").then(r => r.days);
 
 /** JRA公式の出馬表ページをコピーしたテキストを読む */
 export function cardFromJraText(text: string): RaceCard {

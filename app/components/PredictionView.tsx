@@ -58,7 +58,7 @@ export default function PredictionView({ race, onRunPrediction, onEnterResult, o
   onEnterResult: () => void;
   onBack: () => void;
 }) {
-  const [tab, setTab] = useState<"horses" | "prediction" | "formation" | "win5">("horses");
+  const [tab, setTab] = useState<"horses" | "prediction" | "formation">("horses");
   const [formationType, setFormationType] = useState<Formation["type"]>("quinella");
   const predictions = race.predictions || [];
   const hasPrediction = predictions.length > 0;
@@ -117,7 +117,6 @@ export default function PredictionView({ race, onRunPrediction, onEnterResult, o
           <button type="button" className={`tab ${tab === "prediction" ? "active" : ""}`} onClick={() => setTab("prediction")}>📊 予想結果</button>
           <button type="button" className={`tab ${tab === "formation" ? "active" : ""}`} onClick={() => setTab("formation")}>🎯 買い目</button>
         </>}
-        {race.isWin5 && <button type="button" className={`tab ${tab === "win5" ? "active" : ""}`} onClick={() => setTab("win5")}>🎯 WIN5</button>}
       </nav>
 
       {tab === "horses" && (

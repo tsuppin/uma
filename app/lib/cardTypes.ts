@@ -4,6 +4,9 @@ import { Race } from "../types";
 export interface Meeting { date: string; venue: string; label: string }
 export interface RaceSummary { raceNumber: number; name: string; startTime: string }
 
+/** ある開催日のWIN5対象レース（発走順の5レース）。特定できない日は races が空で、error に理由が入る */
+export interface Win5Day { date: string; races: (RaceSummary & { venue: string })[]; error?: string }
+
 export type RaceCard = Omit<Race, "id" | "condition"> & {
   condition?: Race["condition"]; // 公式データに馬場状態があるとき（地方）だけ入る
   scratched: string[];           // 取消・除外の馬名

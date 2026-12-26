@@ -13,7 +13,7 @@ import {
 import { generateFormation, generateLearningPatch, generateAILearningPatch, sortPredictions } from "../lib/engine";
 import { predictRace } from "../lib/predict";
 import { canRefresh, describeCard, getCard, mergeCard, newRaceFromCard } from "../lib/cardClient";
-import type { RaceCard as FetchedCard } from "../lib/cardTypes";
+import type { RaceCard as FetchedCard, Win5Day } from "../lib/cardTypes";
 import AutoPredictPanel from "./AutoPredictPanel";
 import RaceForm from "./RaceForm";
 import RaceCard from "./RaceCard";
@@ -35,6 +35,7 @@ export default function KeibaApp() {
   const [selectedRaceId, setSelectedRaceId] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [progress, setProgress] = useState<string | null>(null);
 
   // サーバーからデータを読み込む
   useEffect(() => {
@@ -145,24 +146,57 @@ export default function KeibaApp() {
     }
   };
 
+  // 出馬表を登録（登録済みなら更新）して予想する。結果まで登録済みのレースは変更しない
+  const applyCard = (base: AppState, card: FetchedCard, condition?: Race["condition"]): { state: AppState; race: Race } => {
+    const existing = base.races.find(r => r.date === card.date && r.venue === card.venue && r.raceNumber === card.raceNumber);
+    if (existing?.result) return { state: base, race: existing };
+    const race = existing
+      ? { ...mergeCard(existing, card), condition: card.condition ?? condition ?? existing.condition }
+      : newRaceFromCard(card, condition ?? "良");
+    return { state: predictAndSave(base, race), race };
+  };
+
+  // WIN5対象の5レースを順に取り込んで予想する。取り込めないレースがあっても残りは続ける
+  const handleWin5 = async (day: Win5Day): Promise<{ raceIds: string[]; problems: string[] }> => {
+    setIsProcessing(true);
+    let next = state;
+    const raceIds: string[] = [];
+    const problems: string[] = [];
+    try {
+      for (const [i, r] of day.races.entries()) {
+        const label = `${r.venue}${r.raceNumber}R`;
+        setProgress(`WIN5 ${i + 1}/${day.races.length} ${label} を取り込んでいます`);
+        const saved = next.races.find(x => x.date === day.date && x.venue === r.venue && x.raceNumber === r.raceNumber);
+        if (saved?.result) { raceIds.push(saved.id); continue; }
+        try {
+          const card = await getCard(day.date, r.venue, r.raceNumber);
+          const done = applyCard(next, { ...card, isWin5: true });
+          next = done.state;
+          raceIds.push(done.race.id);
+        } catch (e) {
+          console.error("WIN5 error:", label, e);
+          if (saved) raceIds.push(saved.id);
+          problems.push(`${label}: ${e instanceof Error ? e.message : e}${saved ? "（登録済みの出馬表を使いました）" : ""}`);
+        }
+      }
+      setState(next);
+      return { raceIds, problems };
+    } finally {
+      setProgress(null);
+      setIsProcessing(false);
+    }
+  };
+
   // 取り込み → 登録（登録済みなら更新） → 予想 までまとめて行う
   const handleAutoPredict = async (load: () => Promise<FetchedCard>, condition?: Race["condition"]) => {
     setIsProcessing(true);
     setNotice(null);
     try {
       const card = await load();
-      const existing = state.races.find(r => r.date === card.date && r.venue === card.venue && r.raceNumber === card.raceNumber);
-      if (existing?.result) {
-        setNotice("このレースは結果まで登録済みのため、出馬表は更新していません。");
-        setSelectedRaceId(existing.id);
-      } else {
-        const race = existing
-          ? { ...mergeCard(existing, card), condition: card.condition ?? condition ?? existing.condition }
-          : newRaceFromCard(card, condition ?? "良");
-        setState(predictAndSave(state, race));
-        setNotice(describeCard(card));
-        setSelectedRaceId(race.id);
-      }
+      const { state: next, race } = applyCard(state, card, condition);
+      setState(next);
+      setNotice(race.result ? "このレースは結果まで登録済みのため、出馬表は更新していません。" : describeCard(card));
+      setSelectedRaceId(race.id);
       setView("prediction");
     } catch (error) {
       console.error("Auto prediction error:", error);
@@ -348,7 +382,7 @@ export default function KeibaApp() {
           <div className="absolute inset-0 flex items-center justify-center bg-black/50 z-50 rounded-8 backdrop-blur-sm">
             <div className="bg-surface p-24 rounded-12 border text-center">
               <div className="fs-xl mb-12">⏳ 解析中...</div>
-              <div className="text-muted fs-sm">出馬表の取り込み・解析・学習処理を実行しています</div>
+              <div className="text-muted fs-sm">{progress ?? "出馬表の取り込み・解析・学習処理を実行しています"}</div>
             </div>
           </div>
         )}
@@ -384,7 +418,7 @@ export default function KeibaApp() {
           <LearningPanel state={state} onStateChange={setState} />
         )}
         {view === "win5" && (
-          <Win5Panel state={state} />
+          <Win5Panel state={state} busy={isProcessing} onLoad={handleWin5} />
         )}
         {view === "stats" && (
           <StatsPanel state={state} onReset={() => {
