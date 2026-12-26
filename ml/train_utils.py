@@ -9,7 +9,6 @@ if sys.stdout.encoding != 'utf-8':
 # 全競馬場モデルで共通利用する特徴量エンジニアリング関数
 # =============================================================================
 
-import re
 import pandas as pd
 import numpy as np
 import os
@@ -759,50 +758,6 @@ def preprocess_from_text_df(df: pd.DataFrame) -> pd.DataFrame:
         if feat not in df.columns:
             df[feat] = 0.0
 
-    return df
-
-
-def _normalize_jockey(name) -> str:
-    """騎手名の表記ゆれ（空白・減量記号）を揃える"""
-    return re.sub(r'[\s　▲△☆◇★]', '', str(name or ''))
-
-
-def preprocess_for_prediction(entry_df: pd.DataFrame, history_df: pd.DataFrame) -> pd.DataFrame:
-    """
-    着順が未知の出馬表 (mode='entry') を推論用に前処理する。
-
-    騎手の Target Encoding は、学習時と同じ成績CSV (history_df) と同じ計算式で求める。
-    成績CSVにない騎手は全体平均で補う。
-    """
-    df = entry_df.copy()
-
-    hist = history_df[['着順', '騎手']].copy()
-    hist['着順'] = pd.to_numeric(hist['着順'], errors='coerce')
-    hist = hist.dropna(subset=['着順'])
-    hist['target'] = (hist['着順'] <= 3).astype(int)
-    hist['騎手'] = hist['騎手'].map(_normalize_jockey)
-    te = add_jockey_target_encoding(hist).groupby('騎手')['jockey_win_rate_te'].first()
-    global_mean = hist['target'].mean()
-
-    jockeys = df['jockey'].map(_normalize_jockey)
-    df['jockey_known'] = jockeys.isin(te.index)
-    df['jockey_win_rate_te'] = jockeys.map(te).fillna(global_mean)
-    prev_te = df['prev_jockey'].map(_normalize_jockey).map(te).fillna(global_mean)
-    df['jockey_te_diff'] = np.where(df['prev_jockey'].astype(bool), df['jockey_win_rate_te'] - prev_te, 0.0)
-
-    # 派生指標（add_prev_race_features と同じ式）
-    dist, heads = df['prev_distance'], df['prev_head_count']
-    df['prev_time_diff_norm'] = np.where(dist > 0, df['prev_time_diff'] / dist.replace(0, np.nan) * 1000.0, 0.0)
-    df['prev_position_ratio'] = np.where(heads > 0, df['first_corner_pos'] / heads.replace(0, np.nan), 0.0)
-    df['prev_pop_result_gap'] = df['prev_result'] - df['prev_popularity']
-    df['is_left_handed'] = df['venue'].isin(["東京", "中京", "新潟", "川崎", "船橋", "浦和", "盛岡"]).astype(float)
-    df['cushion_value'] = df['cushion_value'].fillna(9.5)
-    df['moisture'] = df['moisture'].fillna(10.0)
-
-    # 東京モデル専用の特徴量（train_tokyo.py と同じ式）
-    df['dist_category'] = (df['距離'] >= 2000).astype(int)
-    df['last3f_x_dist'] = df['prev_last3f'] * (1 + df['dist_category'] * 0.3)
-    df['middle_frame_flag'] = df['枠番'].between(4, 6).astype(int)
     return df
 
 
