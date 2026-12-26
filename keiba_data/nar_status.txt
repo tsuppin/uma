@@ -1,3 +1,25 @@
-成功: probe
-取得 2025-11 Race 1.3MB
-{"racelist":{"rows":1308,"columns":66},"horselist":{"rows":13595,"columns":36},"payback":{"rows":1314,"columns":54}}
+成功: full
+取得 2025-12 Race 1.3MB
+取得 2026-01 Race 1.1MB
+取得 2026-02 Race 0.9MB
+取得 2026-03 Race 1.3MB
+取得 2026-03 Odds 10.3MB
+取得 2026-04 Race 1.2MB
+取得 2026-04 Odds 10.0MB
+取得 2026-05 Race 1.4MB
+取得 2026-05 Odds 10.9MB
+取得 2026-06 Race 1.3MB
+取得 2026-06 Odds 10.5MB
+取得 2026-07 Race 1.4MB
+取得 2026-07 Odds 10.9MB
+取得 2026-08 Race 1.2MB
+取得 2026-08 Odds 9.5MB
+取得 2026-09 Race 1.4MB
+取得 2026-09 Odds 10.9MB
+取得 2026-10 Race 1.4MB
+取得 2026-10 Odds 11.6MB
+取得 2026-11 Race 1.3MB
+取得 2026-11 Odds 11.3MB
+取得 2026-12 Race 1.2MB
+取得 2026-12 Odds 9.1MB
+{"races":11737,"noOdds":0,"noResult":197,"error":0,"ruleError":0} []
