@@ -126,14 +126,19 @@ function probabilities(race: Race, model: Model): Map<number, number> {
 /** 馬番 → 3着以内確率 */
 export const jraProbabilities = (race: Race): Map<number, number> => probabilities(race, top3);
 
-/** 馬番 → 単勝の期待値（1着の確率×オッズ）と、買い候補かどうか */
-export function jraWinValues(race: Race): Map<number, { ev: number; buy: boolean }> {
+/** 馬番 → 1着の確率（レース内の合計を1にそろえる） */
+export function jraWinProbabilities(race: Race): Map<number, number> {
   const probs = probabilities(race, win);
   const total = [...probs.values()].reduce((a, b) => a + b, 0);
+  return new Map([...probs].map(([number, p]) => [number, p / total]));
+}
+
+/** 馬番 → 単勝の期待値（1着の確率×オッズ）と、買い候補かどうか */
+export function jraWinValues(race: Race): Map<number, { ev: number; buy: boolean }> {
   const odds = new Map(race.horses.map(h => [h.number, Number(h.odds)]));
-  return new Map([...probs].map(([number, p]) => {
+  return new Map([...jraWinProbabilities(race)].map(([number, p]) => {
     const o = odds.get(number)!;
-    const ev = (p / total) * o;
+    const ev = p * o;
     return [number, { ev, buy: ev >= BUY_MIN_EV && o < BUY_MAX_ODDS }];
   }));
 }

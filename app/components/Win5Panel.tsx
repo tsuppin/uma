@@ -4,8 +4,8 @@ import { AppState } from "../types";
 import { getWin5Days } from "../lib/cardClient";
 import { Win5Day } from "../lib/cardTypes";
 import { dateLabel, message, Retry } from "./AutoPredictPanel";
-import { sortPredictions } from "../lib/engine";
-import { predictRace } from "../lib/predict";
+import { isJra, waitingForOdds } from "../lib/jraModel";
+import { win5Tickets } from "../lib/win5Tickets";
 
 type OnLoad = (day: Win5Day) => Promise<{ raceIds: string[]; problems: string[] }>;
 
@@ -70,7 +70,7 @@ export default function Win5Panel({ state, busy, onLoad }: { state: AppState; bu
   const [analyzed, setAnalyzed] = useState(false);
   const [problems, setProblems] = useState<string[]>([]);
 
-  const availableRaces = state.races.filter(r => !r.result);
+  const availableRaces = state.races.filter(r => !r.result && isJra(r)); // WIN5はJRAのみ
 
   const toggleRace = (id: string) => {
     setAnalyzed(false);
@@ -89,19 +89,11 @@ export default function Win5Panel({ state, busy, onLoad }: { state: AppState; bu
     setAnalyzed(true);
   };
 
-  const win5Picks = useMemo(() => {
-    if (!analyzed) return [];
-    return selectedRaceIds.map(id => {
-      const race = state.races.find(r => r.id === id);
-      if (!race) return { raceId: id, picks: [] };
-      const preds = race.predictions || predictRace(race, state.learningPatches, state.masterData);
-      const sorted = sortPredictions(preds);
-      return { raceId: id, picks: sorted.slice(0, 3).map(p => p.horseNumber) };
-    });
-  }, [analyzed, selectedRaceIds, state]);
-
-  // 全組み合わせ数
-  const totalCombinations = win5Picks.length === 5 ? win5Picks.reduce((acc, p) => acc * p.picks.length, 1) : 0;
+  const races = useMemo(() => (analyzed ? selectedRaceIds.flatMap(id => state.races.find(r => r.id === id) ?? []) : []),
+    [analyzed, selectedRaceIds, state.races]);
+  const ready = races.length === 5;
+  const waiting = races.filter(waitingForOdds);
+  const tickets = useMemo(() => (ready ? win5Tickets(races) : []), [ready, races]);
 
   return (
     <div className="fade-in">
@@ -113,7 +105,7 @@ export default function Win5Panel({ state, busy, onLoad }: { state: AppState; bu
       </div>
 
       <div className="alert alert-info">
-        💡 対象の5レースを自動で取得し、各レースの上位3頭を推奨します。登録済みのレースから手動で選ぶこともできます。
+        💡 対象の5レースを自動で取得し、的中確率の高い3点を推奨します。登録済みのレースから手動で選ぶこともできます。
       </div>
 
       <Win5Auto busy={busy} onRun={day => void handleAuto(day)} />
@@ -125,48 +117,47 @@ export default function Win5Panel({ state, busy, onLoad }: { state: AppState; bu
         </div>
       )}
 
-      {win5Picks.length === 5 && (
+      {ready && (
         <div className="card">
           <div className="card-header">
             <div className="card-title">🎯 WIN5推奨買い目</div>
+            {tickets.length > 0 && <div className="fs-sm text-muted">合計 {tickets.length} 点 / {tickets.length * 100}円</div>}
+          </div>
+          {waiting.length > 0 ? (
             <div className="fs-sm text-muted">
-              合計 {totalCombinations} 点 / {totalCombinations * 100}円
+              ⏳ オッズ待ち: {waiting.map(r => `${r.venue}${r.raceNumber}R`).join("、")}（発表後にもう一度取り込んでください）
             </div>
-          </div>
-          <div className="flex flex-col gap-12">
-            {win5Picks.map((pick, i) => {
-              const race = state.races.find(r => r.id === pick.raceId);
-              if (!race) return null;
-              const preds = race.predictions || predictRace(race, state.learningPatches, state.masterData);
-              const sorted = sortPredictions(preds);
-              return (
-                <div key={pick.raceId} className="bg-surface rounded-8 p-14 border">
-                  <div className="fw-700 mb-10 fs-md">
-                    レース{i + 1}: {race.venue} {race.raceNumber}R {race.raceName}
-                  </div>
-                  {pick.picks.length === 0 && <div className="fs-sm text-muted">⏳ オッズ待ち（発表後に解析し直してください）</div>}
-                  <div className="flex gap-8 flex-wrap">
-                    {pick.picks.map((num, j) => {
-                      const pred = sorted.find(p => p.horseNumber === num);
-                      const horse = race.horses.find(h => h.number === num);
-                      const isFavorite = j === 0;
-                      return (
-                        <div key={num} className={`p-8-12 border rounded-8 text-center min-w-80 ${isFavorite ? "border-gold bg-gold-20" : "bg-elevated"}`}>
-                          <div className={`fw-900 fs-lg ${isFavorite ? "text-gold" : "text-primary"}`}>{num}番</div>
-                          <div className="fs-xs text-secondary ellipsis max-w-80">{horse?.name}</div>
-                          <div className="fs-xs text-muted">{pred?.prob !== undefined ? `3着内 ${pred.potential}%` : `EV: ${pred?.potential}`}</div>
-                          {isFavorite && <div className="fs-xs text-gold fw-700">◎本命</div>}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-          <div className="alert alert-warning mt-16">
-            ⚠️ WIN5は全5レース的中が必要です。1番人気パージロジック適用済み。合成オッズを必ず確認してください。
-          </div>
+          ) : (
+            <>
+              <table className="horse-table" style={{ width: "100%", tableLayout: "fixed" }}>
+                <thead>
+                  <tr><th>レース</th>{tickets.map((_, t) => <th key={t}>{t + 1}点目</th>)}</tr>
+                </thead>
+                <tbody>
+                  {races.map((race, i) => (
+                    <tr key={race.id}>
+                      <td><span className="fw-700">{race.venue}{race.raceNumber}R</span></td>
+                      {tickets.map((ticket, t) => {
+                        const number = ticket.numbers[i];
+                        const changed = number !== tickets[0].numbers[i];
+                        return (
+                          <td key={t}>
+                            <div className={`fw-900 fs-lg ${changed ? "text-gold" : ""}`}>{number}番</div>
+                            <div className="fs-xs text-secondary ellipsis">{race.horses.find(h => h.number === number)?.name}</div>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                  <tr>
+                    <td className="fs-xs text-muted">的中確率（推定）</td>
+                    {tickets.map((ticket, t) => <td key={t} className="fs-sm">{(ticket.prob * 100).toFixed(2)}%</td>)}
+                  </tr>
+                </tbody>
+              </table>
+              <div className="fs-xs text-muted mt-8">1着になる確率をかけ合わせ、高い順に3通りを選んでいます。金色は1点目と違う馬です。</div>
+            </>
+          )}
         </div>
       )}
 
