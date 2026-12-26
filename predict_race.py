@@ -65,7 +65,7 @@ def predict(df: pd.DataFrame, venue: str):
     
     # モデルのロード
     base_dir = os.path.dirname(os.path.abspath(__file__))
-    model_path = os.path.join(base_dir, 'api', 'models', f"{roman_venue}.txt")
+    model_path = os.path.join(base_dir, 'keiba_data', f"{roman_venue}_ensemble_model.txt")
     
     if not os.path.exists(model_path):
         print(f"❌ エラー: 学習済みモデルが見つかりません: {model_path}")

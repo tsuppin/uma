@@ -94,10 +94,13 @@ SUPPORTED_VENUES = [
     'niigata', 'fukushima', 'kokura', 'hakodate', 'sapporo'
 ]
 
+# 起動場所に依存しないよう、リポジトリ直下の keiba_data/ を基準にする
+MODEL_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'keiba_data')
+
 models: dict = {}
 
 for venue in SUPPORTED_VENUES:
-    model_path = f'{venue}_ensemble_model.txt'
+    model_path = os.path.join(MODEL_DIR, f'{venue}_ensemble_model.txt')
     if os.path.exists(model_path):
         try:
             models[venue] = lgb.Booster(model_file=model_path)

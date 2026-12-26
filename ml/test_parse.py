@@ -1,4 +1,4 @@
-﻿import re
+import re
 
 def parse_overall_corner_passing(text: str):
     pack_lengths = []
