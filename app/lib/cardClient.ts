@@ -1,6 +1,6 @@
 // 出馬表の取り込み（画面側）
 //   地方: 公式のデータダウンロードをサーバー経由で自動取得する
-//   JRA: 公式サイトがプログラムからの取得を断っている（HTTP 403）ため、
+//   JRA: 公式サイトがこのアプリからの取得を断る（HTTP 403）ため、
 //        利用者が自分のブラウザで開いてコピーした出馬表を読む
 import { Horse, Race } from "../types";
 import { JRA_TRACKS, Meeting, NAR_TRACKS, RaceCard, RaceSummary, todayJst } from "./cardTypes";

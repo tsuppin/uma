@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Race } from "../types";
 import { Meeting, RaceCard, RaceSummary } from "../lib/cardTypes";
+import JraAutoCheck from "./JraAutoCheck";
 import { cardFromJraText, getCard, getMeetings, getRaces } from "../lib/cardClient";
 
 const CONDITIONS: Race["condition"][] = ["良", "稍重", "重", "不良"];
@@ -57,7 +58,7 @@ export default function AutoPredictPanel({ busy, onPredict }: {
       <div className="card fade-in">
         <div className="card-header"><div className="card-title">🏇 JRAのレースを予想</div></div>
         <p className="fs-sm text-secondary mb-8">
-          JRA公式サイトは自動での取り込みを受け付けていないため、開いた出馬表をコピーして予想します。
+          自動取得は確認中です。いまは、開いた出馬表をコピーして予想します。
         </p>
         <ol className="fs-sm mb-8" style={{ paddingLeft: "1.4em", lineHeight: 1.9 }}>
           <li>出馬表を開いて、レースを選ぶ</li>
@@ -77,6 +78,7 @@ export default function AutoPredictPanel({ busy, onPredict }: {
             ② 📋 貼り付けて予想
           </button>
         </div>
+        <JraAutoCheck />
       </div>
 
       <div className="card fade-in">
