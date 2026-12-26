@@ -11,6 +11,9 @@ import {
   defaultState
 } from "../lib/storage";
 import { calculateTsuchiyaScore, generateFormation, generateLearningPatch, generateAILearningPatch, sortPredictions } from "../lib/engine";
+import { canRefresh, getCard, mergeCard, newRaceFromCard } from "../lib/jraClient";
+import type { JraCard } from "../lib/jraCard";
+import JraAutoPanel from "./JraAutoPanel";
 import RaceForm from "./RaceForm";
 import RaceCard from "./RaceCard";
 import PredictionView from "./PredictionView";
@@ -30,6 +33,7 @@ export default function KeibaApp() {
   const [view, setView] = useState<View>("dashboard");
   const [selectedRaceId, setSelectedRaceId] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   // サーバーからデータを読み込む
   useEffect(() => {
@@ -90,6 +94,7 @@ export default function KeibaApp() {
   const selectedRace = state.races.find(r => r.id === selectedRaceId) || null;
 
   const handleNewRace = (race: Race) => {
+    setNotice(null);
     const newState = addRace(state, race);
     setState(newState);
     setSelectedRaceId(race.id);
@@ -104,25 +109,73 @@ export default function KeibaApp() {
     alert("競走成績をMasterDataへ保存・蓄積しました！");
   };
 
-  const handleRunPrediction = (race: Race) => {
+  // 予想を計算して保存する。未登録のレースは登録も行う
+  const predictAndSave = (base: AppState, race: Race): AppState => {
+    const withRace = base.races.some(r => r.id === race.id) ? base : addRace(base, race);
+    const predictions = race.horses.map(h =>
+      calculateTsuchiyaScore(h, race, withRace.learningPatches, withRace.masterData)
+    );
+    const sorted = sortPredictions(predictions);
+    const formation = generateFormation(sorted, 'trifecta', race);
+    return updateRace(withRace, { ...race, predictions: sorted, formation } as Race & { formation: unknown });
+  };
+
+  const describeCard = (card: JraCard) => {
+    const notes: string[] = [];
+    if (card.scratched.length > 0) notes.push(`取消・除外: ${card.scratched.join("、")}`);
+    const noOdds = card.horses.filter(h => !h.odds).length;
+    if (noOdds > 0) notes.push(noOdds === card.horses.length ? "オッズは未発表です" : `${noOdds}頭のオッズがありません`);
+    return [`✅ JRA公式の出馬表を取り込みました（${card.horses.length}頭）`, ...notes].join(" / ");
+  };
+
+  // 予想ボタン: JRAのレースは最新の出馬表を取り込んでから予想する
+  const handleRunPrediction = async (race: Race) => {
     setIsProcessing(true);
-    setTimeout(() => {
+    setNotice(null);
+    let target = race;
+    if (canRefresh(race)) {
       try {
-        const predictions = race.horses.map(h =>
-          calculateTsuchiyaScore(h, race, state.learningPatches, state.masterData)
-        );
-        const sorted = sortPredictions(predictions);
-        const formation = generateFormation(sorted, 'trifecta', race);
-        const updated = { ...race, predictions: sorted, formation } as Race & { formation: unknown };
-        const newState = updateRace(state, updated);
-        setState(newState);
-      } catch (error: any) {
-        console.error("Prediction error:", error);
-        alert("予想処理中にエラーが発生しました: " + (error.message || error));
-      } finally {
-        setIsProcessing(false);
+        const card = await getCard(race.date, race.venue, race.raceNumber);
+        target = mergeCard(race, card);
+        setNotice(describeCard(card));
+      } catch (e) {
+        setNotice(`⚠️ ${e instanceof Error ? e.message : e} 登録済みの出馬表で予想しました。`);
       }
-    }, 100);
+    }
+    try {
+      setState(predictAndSave(state, target));
+    } catch (error) {
+      console.error("Prediction error:", error);
+      setNotice(null);
+      alert("予想処理中にエラーが発生しました: " + (error instanceof Error ? error.message : error));
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  // レースを選ぶだけで、取り込み → 登録 → 予想まで行う
+  const handleAutoPredict = async (date: string, venue: string, raceNumber: number, condition: Race["condition"]) => {
+    const existing = state.races.find(r => r.date === date && r.venue === venue && r.raceNumber === raceNumber);
+    if (existing?.result) {
+      setSelectedRaceId(existing.id);
+      setView("prediction");
+      return;
+    }
+    setIsProcessing(true);
+    setNotice(null);
+    try {
+      const card = await getCard(date, venue, raceNumber);
+      const race = existing ? { ...mergeCard(existing, card), condition } : newRaceFromCard(card, condition);
+      setState(predictAndSave(state, race));
+      setNotice(describeCard(card));
+      setSelectedRaceId(race.id);
+      setView("prediction");
+    } catch (error) {
+      console.error("Auto prediction error:", error);
+      alert(error instanceof Error ? error.message : String(error));
+    } finally {
+      setIsProcessing(false);
+    }
   };
 
   const handleAddResult = async (result: RaceResult, raceId: string) => {
@@ -261,7 +314,7 @@ export default function KeibaApp() {
         <div className="nav-section">メイン</div>
         {([
           ["dashboard", "🏠", "ダッシュボード"],
-          ["new_race", "➕", "新規レース登録"],
+          ["new_race", "🏇", "レース予想"],
           ["win5", "🎯", "WIN5予想"],
           ["stats", "📈", "成績・統計"],
           ["backtest", "🔬", "バックテスト分析"],
@@ -283,7 +336,7 @@ export default function KeibaApp() {
               <div
                 key={race.id}
                 className={`nav-item ${selectedRaceId === race.id ? "active" : ""}`}
-                onClick={() => { setSelectedRaceId(race.id); setView("prediction"); }}
+                onClick={() => { setNotice(null); setSelectedRaceId(race.id); setView("prediction"); }}
               >
                 <span className="nav-icon">{race.result ? "✅" : "🏇"}</span>
                 <span className="fs-xs ellipsis">
@@ -301,24 +354,30 @@ export default function KeibaApp() {
           <div className="absolute inset-0 flex items-center justify-center bg-black/50 z-50 rounded-8 backdrop-blur-sm">
             <div className="bg-surface p-24 rounded-12 border text-center">
               <div className="fs-xl mb-12">⏳ 解析中...</div>
-              <div className="text-muted fs-sm">出馬表の解析/学習処理を実行しています</div>
+              <div className="text-muted fs-sm">出馬表の取り込み・解析・学習処理を実行しています</div>
             </div>
           </div>
         )}
 
         {view === "dashboard" && (
-          <Dashboard state={state} onSelectRace={(id) => { setSelectedRaceId(id); setView("prediction"); }} onNewRace={() => setView("new_race")} onDeleteRace={handleDeleteRace} />
+          <Dashboard state={state} onSelectRace={(id) => { setNotice(null); setSelectedRaceId(id); setView("prediction"); }} onNewRace={() => setView("new_race")} onDeleteRace={handleDeleteRace} />
         )}
         {view === "new_race" && (
+          <>
+          <JraAutoPanel busy={isProcessing} onPredict={handleAutoPredict} />
           <RaceForm onSubmit={handleNewRace} onSubmitResult={handleNewResult} onCancel={() => setView("dashboard")} />
+          </>
         )}
         {view === "prediction" && selectedRace && (
+          <>
+          {notice && <div className="alert alert-info" role="status">{notice}</div>}
           <PredictionView
             race={selectedRace}
             onRunPrediction={() => handleRunPrediction(selectedRace)}
             onEnterResult={() => setView("result")}
             onBack={() => setView("dashboard")}
           />
+          </>
         )}
         {view === "result" && selectedRace && (
           <ResultInput
@@ -376,7 +435,7 @@ function Dashboard({ state, onSelectRace, onNewRace, onDeleteRace }: { state: Ap
       <div className="section-header">
         <h1 className="section-title">🛰️ ダッシュボード</h1>
         <div style={{ display: 'flex', gap: '8px' }}>
-          <button className="btn btn-primary" onClick={onNewRace}>➕ 新規レース登録</button>
+          <button className="btn btn-primary" onClick={onNewRace}>🏇 レースを予想する</button>
         </div>
       </div>
 
@@ -449,8 +508,8 @@ function Dashboard({ state, onSelectRace, onNewRace, onDeleteRace }: { state: Ap
         <div className="empty-state">
           <div className="empty-state-icon">🛰️</div>
           <div className="empty-state-title">まだレースが登録されていません</div>
-          <div className="empty-state-desc">出馬表を入力して予想を開始しましょう</div>
-          <button className="btn btn-primary" onClick={onNewRace}>➕ 最初のレースを登録</button>
+          <div className="empty-state-desc">JRAはレースを選ぶだけで、出馬表を取り込んで予想できます</div>
+          <button className="btn btn-primary" onClick={onNewRace}>🏇 最初のレースを予想する</button>
         </div>
       )}
     </div>

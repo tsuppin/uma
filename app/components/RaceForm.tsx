@@ -147,7 +147,7 @@ export default function RaceForm({ onSubmit, onSubmitResult, onCancel }: {
   return (
     <div className="fade-in">
       <div className="section-header">
-        <h2 className="section-title">➕ 新規レース登録</h2>
+        <h2 className="section-title">📋 貼り付けで登録（地方競馬など）</h2>
         <div className="flex gap-8">
           <button type="button" className="btn btn-secondary" onClick={onCancel}>キャンセル</button>
           {parsed && <button type="button" className="btn btn-primary" onClick={handleSubmit}>💾 保存して予想へ</button>}

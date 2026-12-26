@@ -20,7 +20,7 @@ export function detectFormat(text: string): "jra" | "jra_official" | "nar" | "ra
   return "jra";
 }
 
-function estimateStyle(pastRaces: PastRace[]): Horse["style"] {
+export function estimateStyle(pastRaces: PastRace[]): Horse["style"] {
   if (pastRaces.length === 0) return "中団";
   let frontCount = 0, midCount = 0, backCount = 0;
 
