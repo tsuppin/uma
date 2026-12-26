@@ -1,5 +1,47 @@
 "use client";
 import { AppState } from "../types";
+import { isJra } from "../lib/jraModel";
+import { BetRow, BetTotal, betTotals } from "../lib/settle";
+
+const BET_ROWS: [BetRow, string][] = [
+  ["winBuy", "単勝（買いだけ）"], ["win", "単勝（◎）"], ["wide", "ワイド"], ["quinella", "馬連"],
+  ["exacta", "馬単"], ["trio", "3連複"], ["trifecta", "3連単"],
+];
+
+function ReturnCell({ total }: { total: BetTotal }) {
+  if (total.races === 0) return <td className="text-muted">-</td>;
+  const rate = (total.returned / total.invested) * 100;
+  return (
+    <td>
+      <div className="fw-700" style={{ color: rate >= 100 ? "var(--accent-green)" : undefined }}>{rate.toFixed(1)}%</div>
+      <div className="fs-xs text-muted">{total.races}レース中 {total.hits}的中</div>
+      <div className="fs-xs text-muted">{total.invested.toLocaleString()}円→{total.returned.toLocaleString()}円</div>
+    </td>
+  );
+}
+
+/** 買い方ごとの回収率。JRAと地方は予想の仕組みが違うので分けて出す */
+function ReturnRates({ races }: { races: AppState["races"] }) {
+  const settled = races.filter(r => r.result?.refunds && r.result.invested !== undefined && r.predictions?.length);
+  if (settled.length === 0) return null;
+  const jra = betTotals(settled.filter(isJra)), nar = betTotals(settled.filter(r => !isJra(r)));
+  return (
+    <div className="card mt-16">
+      <div className="card-header"><div className="card-title">💴 買い方ごとの回収率</div></div>
+      <table className="horse-table">
+        <thead><tr><th>買い方</th><th>JRA</th><th>地方</th></tr></thead>
+        <tbody>
+          {BET_ROWS.map(([key, label]) => (
+            <tr key={key}><td className="fw-600">{label}</td><ReturnCell total={jra[key]} /><ReturnCell total={nar[key]} /></tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="fs-xs text-muted" style={{ padding: "8px 0 0", lineHeight: 1.6 }}>
+        アプリの買い目を1点100円ずつ買った場合の計算です。結果を自動で取り込んだレースだけを数えます。レース数が少ないうちは、1回の的中で大きく動きます。
+      </p>
+    </div>
+  );
+}
 
 export default function StatsPanel({ state, onReset }: { state: AppState; onReset?: () => void }) {
   const { stats } = state;
@@ -89,6 +131,8 @@ export default function StatsPanel({ state, onReset }: { state: AppState; onRese
           </div>
         ))}
       </div>
+
+      <ReturnRates races={completed} />
 
       {completed.length > 0 && (
         <div className="card mt-16">

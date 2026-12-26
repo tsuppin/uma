@@ -11,17 +11,23 @@ const BETS: { key: HitKey; type: Formation["type"]; ordered?: boolean }[] = [
 ];
 const comboKey = (numbers: number[], ordered?: boolean) => (ordered ? numbers : [...numbers].sort((a, b) => a - b)).join("-");
 
+/** 組番ごとの払戻金（100円あたり） */
+function payouts(refunds: RaceResult["refunds"], key: HitKey, ordered?: boolean): Map<string, number> {
+  const paid = new Map<string, number>();
+  for (const r of refunds?.[key] ?? []) {
+    const combo = "horse" in r ? r.horse : r.combination;
+    paid.set(comboKey((combo.match(/\d+/g) ?? []).map(Number), ordered), r.payout);
+  }
+  return paid;
+}
+
 /** 払戻金の組番と買い目を照らし合わせる（同着でも正しく判定できる）。購入額は各買い目100円で計算する */
 export function settleResult(race: Race, fetched: FetchedResult): RaceResult {
   const predictions = race.predictions ?? [];
   const hitTicketsMap: Record<HitKey, number[][]> = { win: [], wide: [], trio: [], trifecta: [], quinella: [], exacta: [] };
   let invested = 0, returned = 0;
   for (const { key, type, ordered } of predictions.length > 0 ? BETS : []) {
-    const paid = new Map<string, number>();
-    for (const r of fetched.refunds[key] ?? []) {
-      const combo = "horse" in r ? r.horse : r.combination;
-      paid.set(comboKey((combo.match(/\d+/g) ?? []).map(Number), ordered), r.payout);
-    }
+    const paid = payouts(fetched.refunds, key, ordered);
     const tickets = generateFormation(predictions, type, race).tickets;
     invested += tickets.length * 100;
     for (const t of tickets) {
@@ -38,6 +44,36 @@ export function settleResult(race: Race, fetched: FetchedResult): RaceResult {
     hitTickets: hitTicketsMap.trio, hitTicketsMap,
     profit: returned, invested, learningApplied: false,
   };
+}
+
+export interface BetTotal { races: number; points: number; hits: number; invested: number; returned: number }
+export type BetRow = HitKey | "winBuy";
+
+/**
+ * 買い方ごとの購入額と払戻（各100円で計算）。winBuy は「買い」の付いた馬の単勝だけを買った場合。
+ * 購入額と払戻がそろっている、自動取得の結果だけを数える
+ */
+export function betTotals(races: Race[]): Record<BetRow, BetTotal> {
+  const zero = (): BetTotal => ({ races: 0, points: 0, hits: 0, invested: 0, returned: 0 });
+  const out: Record<BetRow, BetTotal> = { win: zero(), winBuy: zero(), wide: zero(), quinella: zero(), exacta: zero(), trio: zero(), trifecta: zero() };
+  for (const race of races) {
+    const result = race.result, predictions = race.predictions ?? [];
+    if (!result?.refunds || result.invested === undefined || predictions.length === 0) continue;
+    const add = (row: BetRow, key: HitKey, tickets: number[][], ordered?: boolean) => {
+      if (tickets.length === 0) return;
+      const paid = payouts(result.refunds, key, ordered);
+      const won = tickets.map(t => paid.get(comboKey(t, ordered))).filter(p => p !== undefined);
+      const total = out[row];
+      total.races++;
+      total.points += tickets.length;
+      total.hits += won.length > 0 ? 1 : 0;
+      total.invested += tickets.length * 100;
+      total.returned += won.reduce((a, b) => a + b, 0);
+    };
+    for (const { key, type, ordered } of BETS) add(key, key, generateFormation(predictions, type, race).tickets, ordered);
+    add("winBuy", "win", predictions.filter(p => p.winBuy).map(p => [p.horseNumber]));
+  }
+  return out;
 }
 
 /** 結果を登録し、◎のタグを競馬場別に集計する */
